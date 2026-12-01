@@ -1586,8 +1586,8 @@ class CustomersPage {
         <tr>
           <td class="customers-name-cell"><button class="customers-name-btn" data-profile-customer-id="${c.id}" title="View Profile & Payments">${this.escapeHtml(c.name || '-')}</button></td>
           <td class="customers-address-cell">${this.escapeHtml(address)}</td>
-          <td class="customers-added-cell">${this.escapeHtml(addedAt)}</td>
           <td class="customers-outstanding-cell">${outstanding}</td>
+          <td class="customers-added-cell">${this.escapeHtml(addedAt)}</td>
           <td class="customers-action-cell">
             <button class="customers-profile-btn" data-profile-customer-id="${c.id}" title="View Profile & Payments" aria-label="View Profile & Payments">${this.getProfileIcon()}</button>
             <button class="customers-edit-btn" data-edit-customer-id="${c.id}" title="Edit customer" aria-label="Edit customer">${this.getEditIcon()}</button>
@@ -1604,8 +1604,8 @@ class CustomersPage {
             <tr>
               <th>Customer</th>
               <th>Address</th>
-              <th>Added</th>
               <th>Outstanding</th>
+              <th>Added</th>
               <th></th>
             </tr>
           </thead>
