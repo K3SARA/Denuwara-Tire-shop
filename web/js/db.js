@@ -2576,9 +2576,13 @@ class SyncCapableDatabase extends Database {
   }
 
   async callRemote(method, args) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (window.LYNKBAY_API_SECRET) {
+      headers['X-LynkBay-Secret'] = window.LYNKBAY_API_SECRET;
+    }
     const response = await fetch(this.apiUrl('/api/db/call'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ method, args })
     });
     const payload = await response.json().catch(() => ({}));

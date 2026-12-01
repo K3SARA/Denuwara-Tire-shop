@@ -133,7 +133,7 @@ async function syncRelationalMirror(pool, data) {
       await pool.query('TRUNCATE TABLE lynkbay_customers');
       if (data.customers.length > 0) {
         await pool.query(`
-          INSERT INTO lynkbay_customers (id, name, phone, address, payload, updated_at)
+          INSERT INTO lynkbay_customers (id, name, phone, address, opening_balance, payload, updated_at)
           SELECT 
             coalesce(id::text, '')::text, 
             coalesce(name::text, 'Unnamed')::text, 
@@ -242,6 +242,7 @@ const ALLOWED_METHODS = new Set([
   'deleteCustomer',
   'upsertCustomerByName',
   'syncCustomersFromBills',
+  'refundCustomerCredit',
   'deleteBillAndReturnStock',
   'updateBill',
   'deleteBill',
@@ -265,7 +266,20 @@ const ALLOWED_METHODS = new Set([
   'getImportRollbacks',
   'clearImportRollback',
   'exportAllData',
-  'importAllData'
+  'importAllData',
+  'validateBackupPayload',
+  'getSuppliers',
+  'getSupplierById',
+  'addSupplier',
+  'updateSupplier',
+  'deleteSupplier',
+  'getPurchases',
+  'getPurchaseById',
+  'addPurchase',
+  'deletePurchase',
+  'getSupplierPayments',
+  'addSupplierPayment',
+  'deleteSupplierPayment'
 ]);
 
 const READ_ONLY_PREFIXES = ['get', 'export'];
@@ -315,6 +329,36 @@ function createDatabase() {
   return new context.Database();
 }
 
+async function seedFromSupabaseIfConfigured() {
+  const url = String(process.env.LYNKBAY_SUPABASE_URL || '').replace(/\/+$/, '');
+  const anonKey = String(process.env.LYNKBAY_SUPABASE_ANON_KEY || '').trim();
+  const syncSecret = String(process.env.LYNKBAY_SUPABASE_SYNC_SECRET || '').trim();
+  if (!url || !anonKey || !syncSecret) return null;
+
+  try {
+    console.log('[Migration] Fetching existing state from Supabase...');
+    const response = await fetch(`${url}/rest/v1/rpc/lynkbay_get_state`, {
+      method: 'POST',
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${anonKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ p_sync_secret: syncSecret })
+    });
+    if (!response.ok) {
+      console.warn('[Migration] Supabase seed request failed with status:', response.status);
+      return null;
+    }
+    const raw = await response.json();
+    const row = Array.isArray(raw) ? raw[0] : raw;
+    return row && row.payload ? row.payload : null;
+  } catch (err) {
+    console.warn('[Migration] Failed to fetch seed from Supabase:', err.message);
+    return null;
+  }
+}
+
 async function initDatabase() {
   db = createDatabase();
   await db.init();
@@ -342,14 +386,21 @@ async function initDatabase() {
       if (state && state.payload) {
         console.log(`[PostgreSQL] Loaded active state (revision ${state.revision || 1})`);
         await db.importAllData(state.payload);
-      } else if (fs.existsSync(DATA_FILE)) {
-        console.log('[PostgreSQL] No database state found yet. Seeding from local data file...');
-        const payload = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-        await db.importAllData(payload);
-        await persistDatabase();
       } else {
-        console.log('[PostgreSQL] Initializing fresh state in database...');
-        await persistDatabase();
+        const seededFromSupabase = await seedFromSupabaseIfConfigured();
+        if (seededFromSupabase) {
+          console.log('[PostgreSQL] Seeded initial state from Supabase.');
+          await db.importAllData(seededFromSupabase);
+          await persistDatabase();
+        } else if (fs.existsSync(DATA_FILE)) {
+          console.log('[PostgreSQL] No database state found yet. Seeding from local data file...');
+          const payload = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+          await db.importAllData(payload);
+          await persistDatabase();
+        } else {
+          console.log('[PostgreSQL] Initializing fresh state in database...');
+          await persistDatabase();
+        }
       }
       return;
     } catch (err) {
