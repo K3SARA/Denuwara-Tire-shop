@@ -1690,10 +1690,10 @@ class Billing {
       chequeBank: cheque?.chequeBank || '',
       chequeStatus: cheque ? (cheque.chequeStatus || 'pending') : '',
       chequeImage: cheque?.chequeImage || this.currentChequeImage || '',
-      bankDate: bank?.bankDate || document.getElementById('bank-deposit-date')?.value || '',
-      bankName: bank?.bankName || bank?.bank || (document.getElementById('bank-name-input')?.value || '').trim(),
-      bank: bank?.bankName || bank?.bank || (document.getElementById('bank-name-input')?.value || '').trim(),
-      receiptImage: bank?.receiptImage || this.currentBankReceipt || ''
+      bankDate: bank ? (bank.bankDate || document.getElementById('bank-deposit-date')?.value || '') : '',
+      bankName: bank ? (bank.bankName || bank.bank || (document.getElementById('bank-name-input')?.value || '').trim()) : '',
+      bank: bank ? (bank.bankName || bank.bank || (document.getElementById('bank-name-input')?.value || '').trim()) : '',
+      receiptImage: bank ? (bank.receiptImage || this.currentBankReceipt || '') : ''
     };
   }
 
@@ -2179,7 +2179,7 @@ class Billing {
 
     if (this.editBillId) {
       const oldBill = await window.db.getBillById(this.editBillId);
-      if (!oldBill || oldBill.billStatus !== 'active') {
+      if (!oldBill || (oldBill.billStatus || 'active') !== 'active') {
         alert('Only active bills can be edited.');
         this.cancelEditMode();
         return;

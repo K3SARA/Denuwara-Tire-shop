@@ -935,14 +935,13 @@ class Database {
       const auditStore = tx.objectStore('audit_logs');
       let updatedBill = null;
 
-      const billReq = billsStore.get(lookupId);
-      billReq.onsuccess = () => {
-        const existing = billReq.result;
+      const handleBillFound = (existing) => {
         if (!existing) {
           tx.abort();
           return;
         }
 
+        const resolvedBillId = existing.id;
         updatedBill = {
           ...existing,
           ...updates,
@@ -958,7 +957,7 @@ class Database {
         if (collectionLog) {
           logsStore.add({
             ...collectionLog,
-            billId: numericId,
+            billId: resolvedBillId,
             timestamp: now
           });
         }
@@ -966,10 +965,20 @@ class Database {
         if (auditLog) {
           auditStore.add({
             ...auditLog,
-            entityId: numericId,
+            entityId: resolvedBillId,
             timestamp: now
           });
         }
+      };
+
+      const billReq = billsStore.get(lookupId);
+      billReq.onsuccess = () => {
+        if (billReq.result || lookupId === billId) {
+          handleBillFound(billReq.result);
+          return;
+        }
+        const fallbackReq = billsStore.get(billId);
+        fallbackReq.onsuccess = () => handleBillFound(fallbackReq.result);
       };
 
       tx.oncomplete = () => resolve(updatedBill);
@@ -2042,9 +2051,18 @@ class Database {
   async getBillById(id) {
     return new Promise((resolve) => {
       const numericId = Number(id);
+      const lookupId = Number.isFinite(numericId) ? numericId : id;
       const store = this.db.transaction('bills', 'readonly').objectStore('bills');
-      const req = store.get(Number.isFinite(numericId) ? numericId : id);
-      req.onsuccess = () => resolve(this.normalizeBillMoney(req.result) || null);
+      const req = store.get(lookupId);
+      req.onsuccess = () => {
+        if (req.result || lookupId === id) {
+          resolve(this.normalizeBillMoney(req.result) || null);
+          return;
+        }
+        const fallbackReq = store.get(id);
+        fallbackReq.onsuccess = () => resolve(this.normalizeBillMoney(fallbackReq.result) || null);
+        fallbackReq.onerror = () => resolve(null);
+      };
       req.onerror = () => resolve(null);
     });
   }
@@ -2675,7 +2693,7 @@ class SupabaseStateSync {
 
   async rpc(name, body) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
     let response;
     try {
       response = await fetch(`${this.url}/rest/v1/rpc/${name}`, {
