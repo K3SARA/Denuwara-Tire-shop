@@ -2611,25 +2611,38 @@ class SupabaseStateSync {
     this.lastPullAt = 0;
     this.pullIntervalMs = Number(window.LYNKBAY_SUPABASE_PULL_INTERVAL_MS || 5000);
     this.queue = Promise.resolve();
+    this._pullingPromise = null;
+    this._writing = false;
+  }
+
+  enqueue(task) {
+    const next = this.queue.then(task, task);
+    this.queue = next.catch(() => {});
+    return next;
   }
 
   async init() {
-    try {
-      const state = await this.getCloudState();
-      if (state?.payload) {
-        this.revision = Number(state.revision || 0);
-        await this.localCall('importAllData', [state.payload]);
-        this.lastPullAt = Date.now();
-        return;
-      }
+    return this.enqueue(async () => {
+      try {
+        const state = await this.getCloudState();
+        if (state?.payload) {
+          const nextRevision = Number(state.revision || 0);
+          if (this.revision === null || nextRevision > this.revision) {
+            this.revision = nextRevision;
+            await this.localCall('importAllData', [state.payload]);
+          }
+          this.lastPullAt = Date.now();
+          return;
+        }
 
-      const payload = await this.localCall('exportAllData', []);
-      const saved = await this.saveCloudState(payload, 0);
-      this.revision = Number(saved.revision || 1);
-      this.lastPullAt = Date.now();
-    } catch (err) {
-      console.warn('Initial Supabase sync deferred or offline:', err);
-    }
+        const payload = await this.localCall('exportAllData', []);
+        const saved = await this.saveCloudState(payload, 0);
+        this.revision = Number(saved.revision || 1);
+        this.lastPullAt = Date.now();
+      } catch (err) {
+        console.warn('Initial Supabase sync deferred or offline:', err);
+      }
+    });
   }
 
   async localCall(method, args) {
@@ -2649,46 +2662,83 @@ class SupabaseStateSync {
     return method.startsWith('get') || method === 'exportAllData' || method === 'validateBackupPayload';
   }
 
+  scheduleBackgroundPull() {
+    if (this._writing || this._pullingPromise) return;
+    if (Date.now() - this.lastPullAt <= this.pullIntervalMs) return;
+
+    this._pullingPromise = this.enqueue(() => this.pullLatestInternal()).finally(() => {
+      this._pullingPromise = null;
+    });
+  }
+
   call(method, args) {
     if (this.isReadOnly(method)) {
-      if (Date.now() - this.lastPullAt > this.pullIntervalMs) {
-        if (!this._pullingPromise) {
-          this._pullingPromise = this.pullLatest().finally(() => {
-            this._pullingPromise = null;
-          });
-        }
-      }
+      this.scheduleBackgroundPull();
       return this.localCall(method, args);
     }
 
-    const task = async () => {
-      await this.pullLatest();
-      const result = await this.localCall(method, args);
-      const payload = await this.localCall('exportAllData', []);
-      const saved = await this.saveCloudState(payload, this.revision || 0);
-      this.revision = Number(saved.revision || this.revision || 0);
-      this.lastPullAt = Date.now();
-      return result;
-    };
+    return this.enqueue(async () => {
+      this._writing = true;
+      try {
+        await this.pullLatestInternal();
+        const prePayload = await this.localCall('exportAllData', []);
+        let result = await this.localCall(method, args);
+        let postPayload = await this.localCall('exportAllData', []);
 
-    const next = this.queue.then(task, task);
-    this.queue = next.catch(() => {});
-    return next;
+        let saved;
+        try {
+          saved = await this.saveCloudState(postPayload, this.revision || 0);
+        } catch (err) {
+          if (err && err.isRevisionConflict) {
+            const pulled = await this.pullLatestInternal({ force: true, throwOnError: true });
+            if (pulled) {
+              result = await this.localCall(method, args);
+              postPayload = await this.localCall('exportAllData', []);
+              try {
+                saved = await this.saveCloudState(postPayload, this.revision || 0);
+              } catch (retryErr) {
+                await this.localCall('importAllData', [prePayload]);
+                throw retryErr;
+              }
+            } else {
+              await this.localCall('importAllData', [prePayload]);
+              throw err;
+            }
+          } else {
+            await this.localCall('importAllData', [prePayload]);
+            throw err;
+          }
+        }
+
+        this.revision = Number(saved.revision || this.revision || 0);
+        this.lastPullAt = Date.now();
+        return result;
+      } finally {
+        this._writing = false;
+      }
+    });
   }
 
-  async pullLatest() {
+  async pullLatestInternal({ force = false, throwOnError = false } = {}) {
     try {
       const state = await this.getCloudState();
-      if (!state?.payload) return;
+      if (!state?.payload) return false;
       const nextRevision = Number(state.revision || 0);
-      if (nextRevision !== this.revision) {
+      if (force || this.revision === null || nextRevision > this.revision) {
         await this.localCall('importAllData', [state.payload]);
         this.revision = nextRevision;
       }
       this.lastPullAt = Date.now();
+      return true;
     } catch (err) {
       console.warn('Supabase sync pull deferred or offline:', err);
+      if (throwOnError) throw err;
+      return false;
     }
+  }
+
+  async pullLatest() {
+    return this.enqueue(() => this.pullLatestInternal());
   }
 
   async rpc(name, body) {
@@ -2719,7 +2769,9 @@ class SupabaseStateSync {
     if (!response.ok) {
       const message = payload?.message || payload?.error || 'Supabase sync failed.';
       if (message.includes('LYNKBAY_REVISION_CONFLICT')) {
-        throw new Error('Cloud data changed on another device. Reload the app and try again.');
+        const conflictErr = new Error('Cloud data changed on another device. Reload the app and try again.');
+        conflictErr.isRevisionConflict = true;
+        throw conflictErr;
       }
       if (message.includes('LYNKBAY_INVALID_SYNC_SECRET')) {
         throw new Error('Invalid Supabase sync secret. Check js/supabase-config.js.');

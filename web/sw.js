@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cashew-billing-v153';
+const CACHE_NAME = 'cashew-billing-v154';
 const ASSETS = [
   './',
   './index.html',
