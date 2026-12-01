@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cashew-billing-v155';
+const CACHE_NAME = 'cashew-billing-v156';
 const ASSETS = [
   './',
   './index.html',
@@ -70,7 +70,12 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
 
-  if (e.request.method !== 'GET' || url.pathname.startsWith('/api/')) {
+  if (
+    e.request.method !== 'GET' ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.endsWith('/deploy-config.js') ||
+    url.pathname.endsWith('/supabase-config.js')
+  ) {
     return;
   }
 

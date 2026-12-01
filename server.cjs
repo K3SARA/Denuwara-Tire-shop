@@ -383,8 +383,12 @@ async function initDatabase() {
       }
 
       const state = await loadStateFromPg(pgPool);
-      if (state && state.payload) {
-        console.log(`[PostgreSQL] Loaded active state (revision ${state.revision || 1})`);
+      const pgBillsCount = Array.isArray(state?.payload?.data?.bills) ? state.payload.data.bills.length : 0;
+      const pgCustomersCount = Array.isArray(state?.payload?.data?.customers) ? state.payload.data.customers.length : 0;
+      const hasExistingPgData = Boolean(state && state.payload && (pgBillsCount > 0 || pgCustomersCount > 0));
+
+      if (hasExistingPgData) {
+        console.log(`[PostgreSQL] Loaded active state (revision ${state.revision || 1}, bills: ${pgBillsCount}, customers: ${pgCustomersCount})`);
         await db.importAllData(state.payload);
       } else {
         const seededFromSupabase = await seedFromSupabaseIfConfigured();
@@ -392,6 +396,9 @@ async function initDatabase() {
           console.log('[PostgreSQL] Seeded initial state from Supabase.');
           await db.importAllData(seededFromSupabase);
           await persistDatabase();
+        } else if (state && state.payload) {
+          console.log(`[PostgreSQL] Loaded active state (revision ${state.revision || 1})`);
+          await db.importAllData(state.payload);
         } else if (fs.existsSync(DATA_FILE)) {
           console.log('[PostgreSQL] No database state found yet. Seeding from local data file...');
           const payload = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
