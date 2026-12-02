@@ -1660,6 +1660,17 @@ class Billing {
     })).filter((payment) => Money.isPositive(payment.amount) || payment.method === 'credit');
   }
 
+  isLegacyBankPaymentWithoutName(payment) {
+    if (!this.editBillId || !this.editOriginalBill || payment?.method !== 'bank') return false;
+    const orig = this.editOriginalBill;
+    const origPayments = Array.isArray(orig.payments) ? orig.payments : [];
+    const matchedOrig = origPayments.find((p) => p.id === payment.id && String(p.method || '').toLowerCase() === 'bank');
+    if (matchedOrig) {
+      return !String(matchedOrig.bankName || matchedOrig.bank || '').trim();
+    }
+    return String(orig.paymentMethod || '').toLowerCase() === 'bank' && !String(orig.bankName || orig.bank || '').trim();
+  }
+
   validatePaymentRows(payments) {
     if (!payments.length) {
       alert('Add at least one payment method.');
@@ -1667,12 +1678,12 @@ class Billing {
     }
 
     for (const payment of payments) {
-      if (this.isSplitPaymentActive() && !Money.isPositive(payment.amount)) {
+      if (this.isSplitPaymentActive() && payment.method !== 'credit' && !Money.isPositive(payment.amount)) {
         alert('Each payment amount must be more than 0.');
         return false;
       }
       if (payment.method === 'cheque' && !this.validateChequeDetails(payment)) return false;
-      if (payment.method === 'bank' && !this.validateBankDetails(payment)) return false;
+      if (payment.method === 'bank' && !this.isLegacyBankPaymentWithoutName(payment) && !this.validateBankDetails(payment)) return false;
     }
     return true;
   }
