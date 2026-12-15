@@ -6,6 +6,9 @@ class ReportsView {
     this.logs = [];
     this.expenses = [];
     this.auditLogs = [];
+    this.suppliers = [];
+    this.supplierPurchases = [];
+    this.supplierPayments = [];
     this.notesLoaded = false;
   }
 
@@ -818,6 +821,8 @@ class ReportsView {
         if ((Number(item.price) || 0) < 0) pushIssue('Critical', 'Bill Items', iLabel, 'Negative selling price');
         if (Object.prototype.hasOwnProperty.call(item, 'costPrice') && (Number(item.costPrice) || 0) < 0) {
           pushIssue('Critical', 'Bill Items', iLabel, 'Negative cost price');
+        } else if ((bill.billStatus || 'active') === 'active' && this.isSoldWithoutCost(item)) {
+          pushIssue('Warning', 'Bill Items', iLabel, `Sold with no cost price (${String(item.name || '').trim() || 'Unnamed'}) - full sale counted as profit`);
         }
       });
     });
@@ -905,8 +910,50 @@ class ReportsView {
     `;
   }
 
-  getRangeExpenses(range) {
-    return this.expenses.filter((expense) => this.dateInRange(expense.date, range));
+  getRangeExpenses() {
+    // Expenses only carry a date (no time), so match whole days. Using the
+    // time-based range would hide today's expenses until midday, because the
+    // "Today" / "This Month" range ends at the current time.
+    const dayRange = this.getChequeDateRange();
+    return this.expenses.filter((expense) => this.dateInRange(expense.date, dayRange));
+  }
+
+  /** A sold item whose saved cost is 0, so its whole sale price counts as profit. */
+  isSoldWithoutCost(item) {
+    const qty = parseFloat(item?.qty) || 0;
+    const price = Number(item?.price) || 0;
+    return qty > 0 && price > 0 && this.getItemCost(item) <= 0;
+  }
+
+  /** Items in the given bills that were sold with no cost price. */
+  getZeroCostItems(bills) {
+    const rows = [];
+    bills.forEach((bill) => {
+      (bill.items || []).forEach((item) => {
+        if (!this.isSoldWithoutCost(item)) return;
+        rows.push({
+          bill,
+          item,
+          saleValue: Money.multiply(item.price, parseFloat(item.qty) || 0)
+        });
+      });
+    });
+    return rows;
+  }
+
+  zeroCostWarning(rows) {
+    if (!rows.length) return '';
+    const value = rows.reduce((sum, r) => Money.add(sum, r.saleValue), 0);
+    const names = [...new Set(rows.map((r) => String(r.item.name || 'Unnamed').trim()))];
+    const shown = names.slice(0, 5).map((n) => this.esc(n)).join(', ');
+    const more = names.length > 5 ? ` and ${names.length - 5} more` : '';
+    return `
+      <div class="report-warning">
+        <strong>${rows.length.toLocaleString()} item${rows.length === 1 ? '' : 's'} sold with no cost price</strong>
+        (sales of ${this.esc(this.fmtLkr(value))}). Their full sale value is counted as profit, so profit may be overstated.
+        <div class="report-warning-sub">Products: ${shown}${more}. Add a cost (invoice) price to these products for future sales. See <em>Data Audit</em> for the bills.</div>
+      </div>
+    `;
   }
 
   renderProfitReport(range, rangeBills) {
@@ -935,9 +982,11 @@ class ReportsView {
     const clampedReceived = Math.min(revenue, Math.max(0, received));
     const realizedRatio = revenue > 0 ? clampedReceived / revenue : 0;
     const realizedProfit = netProfit * realizedRatio;
+    const zeroCost = this.getZeroCostItems(active);
 
     return `
       <h3 class="report-title">Net Profit</h3>
+      ${this.zeroCostWarning(zeroCost)}
       ${this.metricGrid([
         { label: 'Revenue', value: this.fmtLkr(revenue) },
         { label: 'COGS', value: this.fmtLkr(cogs) },
@@ -1009,6 +1058,7 @@ class ReportsView {
         <h3 class="report-title">Bill-wise Profit</h3>
         <button class="btn-tool report-pdf-btn" onclick="reportsView.printCurrentReport('Bill-wise Profit')">Download PDF</button>
       </div>
+      ${this.zeroCostWarning(this.getZeroCostItems(active))}
       ${this.metricGrid([
         { label: 'Bills', value: active.length.toLocaleString() },
         { label: 'Total Sales', value: this.fmtLkr(totalSales) },
@@ -1158,6 +1208,163 @@ class ReportsView {
     `;
   }
 
+  supplierMethodLabel(method) {
+    return ({ cash: 'Cash', bank: 'Bank Transfer', cheque: 'Cheque' })[method] || 'Other';
+  }
+
+  /**
+   * Supplier purchases and money paid to suppliers in the selected period.
+   * Supplier records carry a business date (yyyy-mm-dd), so whole days are used.
+   * Money paid out = amounts paid on purchase bills + separate supplier payments.
+   */
+  getSupplierActivity() {
+    const dayRange = this.getChequeDateRange();
+    const supplierName = (id, fallback) => {
+      const s = this.suppliers.find((x) => Number(x.id) === Number(id));
+      return (s && s.name) || fallback || 'Supplier';
+    };
+    const known = (m) => (['cash', 'bank', 'cheque'].includes(m) ? m : 'other');
+
+    const purchases = this.supplierPurchases
+      .filter((p) => this.dateInRange(p.date, dayRange))
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.timestamp || 0) - (a.timestamp || 0));
+
+    const outflows = [];
+    purchases.forEach((p) => {
+      if (!Money.isPositive(p.paidAmount)) return;
+      outflows.push({
+        date: p.date,
+        timestamp: p.timestamp || 0,
+        supplierId: p.supplierId,
+        supplier: supplierName(p.supplierId, p.supplierName),
+        source: `Paid on bill #${p.invoiceNumber || p.id}`,
+        method: known(p.paymentMethod),
+        amount: Money.round(p.paidAmount)
+      });
+    });
+    this.supplierPayments
+      .filter((pay) => this.dateInRange(pay.date, dayRange))
+      .forEach((pay) => {
+        const details = [pay.reference, pay.chequeNo ? `Cheque ${pay.chequeNo}` : ''].filter(Boolean).join(' \u2022 ');
+        outflows.push({
+          date: pay.date,
+          timestamp: pay.timestamp || 0,
+          supplierId: pay.supplierId,
+          supplier: supplierName(pay.supplierId, pay.supplierName),
+          source: details || 'Supplier payment',
+          method: known(pay.method),
+          amount: Money.round(pay.amount)
+        });
+      });
+    outflows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.timestamp - a.timestamp);
+
+    const byMethod = { cash: 0, bank: 0, cheque: 0, other: 0 };
+    outflows.forEach((o) => { byMethod[o.method] = Money.add(byMethod[o.method], o.amount); });
+    const purchaseTotal = purchases.reduce((sum, p) => Money.add(sum, p.totalAmount || 0), 0);
+    const paidTotal = outflows.reduce((sum, o) => Money.add(sum, o.amount), 0);
+
+    return { purchases, outflows, byMethod, purchaseTotal, paidTotal };
+  }
+
+  /** What we owe each supplier right now (all time), using the same formula as the Suppliers page. */
+  getSupplierBalanceNow(supplier) {
+    if (window.db && typeof window.db.computeSupplierBalanceFromRecords === 'function') {
+      return window.db.computeSupplierBalanceFromRecords(supplier, this.supplierPurchases, this.supplierPayments);
+    }
+    return Money.round(supplier.currentBalance || 0);
+  }
+
+  renderSupplierReport() {
+    const act = this.getSupplierActivity();
+    const owedNow = this.suppliers.reduce((sum, s) => {
+      const bal = this.getSupplierBalanceNow(s);
+      return Money.isPositive(bal) ? Money.add(sum, bal) : sum;
+    }, 0);
+
+    // Per supplier for the period, plus what is owed now.
+    const map = new Map();
+    const row = (id, name) => {
+      const key = Number(id) || name;
+      if (!map.has(key)) map.set(key, { id, name, bills: 0, purchased: 0, paid: 0 });
+      return map.get(key);
+    };
+    act.purchases.forEach((p) => {
+      const supplier = this.suppliers.find((x) => Number(x.id) === Number(p.supplierId));
+      const r = row(p.supplierId, (supplier && supplier.name) || p.supplierName || 'Supplier');
+      r.bills += 1;
+      r.purchased = Money.add(r.purchased, p.totalAmount || 0);
+    });
+    act.outflows.forEach((o) => {
+      const r = row(o.supplierId, o.supplier);
+      r.paid = Money.add(r.paid, o.amount);
+    });
+    const supplierRows = [...map.values()]
+      .sort((a, b) => b.purchased - a.purchased || b.paid - a.paid)
+      .map((r) => {
+        const supplier = this.suppliers.find((x) => Number(x.id) === Number(r.id));
+        const owed = supplier ? this.getSupplierBalanceNow(supplier) : 0;
+        return [
+          this.esc(r.name),
+          this.esc(r.bills.toLocaleString()),
+          this.esc(this.fmtLkr(r.purchased)),
+          this.esc(this.fmtLkr(r.paid)),
+          this.esc(owed < 0 ? `${this.fmtLkr(Math.abs(owed))} advance` : this.fmtLkr(owed))
+        ];
+      });
+
+    const purchaseRows = act.purchases.map((p) => {
+      const supplier = this.suppliers.find((x) => Number(x.id) === Number(p.supplierId));
+      const items = (p.items || []).map((i) => `${i.name} \u00d7 ${i.qty}`).join(', ') || '-';
+      return [
+        this.esc(p.date || '-'),
+        this.esc((supplier && supplier.name) || p.supplierName || '-'),
+        this.esc(p.invoiceNumber || p.id),
+        this.esc(items),
+        this.esc(this.fmtLkr(p.totalAmount)),
+        this.esc(this.fmtLkr(p.paidAmount))
+      ];
+    });
+
+    const paymentRows = act.outflows.map((o) => [
+      this.esc(o.date || '-'),
+      this.esc(o.supplier),
+      this.esc(o.source),
+      this.esc(this.supplierMethodLabel(o.method)),
+      this.esc(this.fmtLkr(o.amount))
+    ]);
+
+    const methodRows = Object.entries(act.byMethod)
+      .filter(([, amount]) => Money.isPositive(amount))
+      .map(([method, amount]) => [
+        this.esc(this.supplierMethodLabel(method)),
+        this.esc(this.fmtLkr(amount)),
+        this.esc(act.paidTotal > 0 ? `${((amount / act.paidTotal) * 100).toFixed(1)}%` : '0%')
+      ]);
+
+    return `
+      <div class="report-title-row">
+        <h3 class="report-title">Supplier Purchases &amp; Payments</h3>
+        <button class="btn-tool report-pdf-btn" onclick="reportsView.printCurrentReport('Supplier Purchases & Payments')">Download PDF</button>
+      </div>
+      ${this.metricGrid([
+        { label: 'Purchases', value: this.fmtLkr(act.purchaseTotal) },
+        { label: 'Purchase Bills', value: act.purchases.length.toLocaleString() },
+        { label: 'Paid to Suppliers', value: this.fmtLkr(act.paidTotal) },
+        { label: 'Cash Paid Out', value: this.fmtLkr(act.byMethod.cash) },
+        { label: 'Owed to Suppliers (now)', value: this.fmtLkr(owedNow) }
+      ])}
+      <h4 class="report-subtitle">By supplier</h4>
+      ${this.simpleTable(['Supplier', 'Bills', 'Purchased', 'Paid', 'Owed now'], supplierRows)}
+      <h4 class="report-subtitle">Paid by method</h4>
+      ${this.simpleTable(['Method', 'Amount', 'Share'], methodRows)}
+      <h4 class="report-subtitle">Purchase bills</h4>
+      ${this.simpleTable(['Date', 'Supplier', 'Bill #', 'Items', 'Total', 'Paid on bill'], purchaseRows)}
+      <h4 class="report-subtitle">Money paid to suppliers</h4>
+      ${this.simpleTable(['Date', 'Supplier', 'Details', 'Method', 'Amount'], paymentRows)}
+      <p class="report-footnote">"Paid to Suppliers" includes money paid on purchase bills and separate supplier payments in this period. "Owed now" is the current balance, whatever period is selected.</p>
+    `;
+  }
+
   renderDayCloseReport(range, rangeBills) {
     const active = rangeBills.filter((b) => (b.billStatus || 'active') === 'active');
     const expenses = this.getRangeExpenses(range);
@@ -1169,7 +1376,9 @@ class ReportsView {
     const cashCollected = collections
       .filter((row) => row.method === 'cash')
       .reduce((sum, row) => Money.add(sum, row.amount), 0);
-    const cashInHand = Money.subtract(cashCollected, expenseTotal);
+    // Cash paid to suppliers also leaves the drawer.
+    const supplierAct = this.getSupplierActivity();
+    const cashInHand = Money.subtract(Money.subtract(cashCollected, expenseTotal), supplierAct.byMethod.cash);
 
     return `
       <div class="report-title-row">
@@ -1182,9 +1391,12 @@ class ReportsView {
         { label: 'Sales', value: this.fmtLkr(sales) },
         { label: 'Received', value: this.fmtLkr(received) },
         { label: 'Expenses', value: this.fmtLkr(expenseTotal) },
+        { label: 'Paid to Suppliers', value: this.fmtLkr(supplierAct.paidTotal) },
+        { label: 'Supplier Purchases', value: this.fmtLkr(supplierAct.purchaseTotal) },
         { label: 'Cash In Hand', value: this.fmtLkr(cashInHand) },
         { label: 'Outstanding', value: this.fmtLkr(outstanding) }
       ])}
+      <p class="report-footnote">Cash In Hand = cash received \u2212 expenses \u2212 cash paid to suppliers (LKR ${Money.round(supplierAct.byMethod.cash).toLocaleString()}).</p>
     `;
   }
 
@@ -1302,9 +1514,14 @@ class ReportsView {
     const grossProfit = Money.subtract(revenue, cogs);
     const netProfit = Money.subtract(grossProfit, expenseTotal);
 
+    const supplierAct = this.getSupplierActivity();
+
     return {
       range,
       generatedAt: new Date(),
+      supplierPaidTotal: supplierAct.paidTotal,
+      supplierCashPaid: supplierAct.byMethod.cash,
+      supplierPurchaseTotal: supplierAct.purchaseTotal,
       soldQty,
       itemQtyRows,
       billRows,
@@ -1447,6 +1664,12 @@ class ReportsView {
     ${row('Cash Received', fmt(data.cashReceived))}
     ${row('PMT Received', fmt(data.cardReceived))}
     ${row('Bank Received', fmt(data.bankReceived))}
+
+    <div class="rule"></div>
+    <div class="section-title">Supplier Payments</div>
+    ${row('Purchases', fmt(data.supplierPurchaseTotal))}
+    ${row('Paid to Suppliers', fmt(data.supplierPaidTotal))}
+    ${row('Cash Paid Out', fmt(data.supplierCashPaid))}
 
     <div class="rule"></div>
     <div class="section-title">Cheque Received</div>
@@ -1970,6 +2193,10 @@ class ReportsView {
       view.innerHTML = this.renderExpenseReport(range);
       return;
     }
+    if (selected === 'suppliers') {
+      view.innerHTML = this.renderSupplierReport();
+      return;
+    }
     if (selected === 'dayclose') {
       view.innerHTML = this.renderDayCloseReport(range, rangeBills);
       return;
@@ -2025,14 +2252,20 @@ class ReportsView {
     if (!view) return;
     view.innerHTML = '<div class="report-loading">Loading report...</div>';
 
-    const [bills, products, logs, expenses, auditLogs, customers] = await Promise.all([
+    const [bills, products, logs, expenses, auditLogs, customers, suppliers, supplierPurchases, supplierPayments] = await Promise.all([
       window.db.getBills(),
       window.db.getProducts(),
       window.db.getCollectionLogs(),
       window.db.getExpenses(),
       window.db.getAuditLogs(),
-      window.db.getCustomers()
+      window.db.getCustomers(),
+      window.db.getSuppliers ? window.db.getSuppliers().catch(() => []) : [],
+      window.db.getPurchases ? window.db.getPurchases().catch(() => []) : [],
+      window.db.getSupplierPayments ? window.db.getSupplierPayments().catch(() => []) : []
     ]);
+    this.suppliers = suppliers || [];
+    this.supplierPurchases = supplierPurchases || [];
+    this.supplierPayments = supplierPayments || [];
     this.bills = bills;
     this.products = products;
     this.logs = logs;

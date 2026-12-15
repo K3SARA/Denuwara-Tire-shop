@@ -1,39 +1,41 @@
-const CACHE_NAME = 'cashew-billing-v157';
+const CACHE_NAME = 'cashew-billing-v169';
 const ASSETS = [
   './',
   './index.html',
   './receipt-print.html',
-  './manifest.json?v=145',
-  './css/variables.css?v=145',
-  './css/base.css?v=145',
-  './css/components.css?v=145',
-  './css/pages.css?v=145',
+  './receipt.html',
+  './manifest.json?v=146',
+  './css/variables.css?v=146',
+  './css/base.css?v=146',
+  './css/components.css?v=147',
+  './css/pages.css?v=156',
   './fonts/SamsungOne-400.woff2',
   './fonts/SamsungOne-700.woff2',
-  './vendor/leaflet/leaflet.css?v=145',
-  './vendor/leaflet/leaflet.js?v=145',
+  './vendor/leaflet/leaflet.css?v=146',
+  './vendor/leaflet/leaflet.js?v=146',
   './vendor/leaflet/images/marker-icon.png',
   './vendor/leaflet/images/marker-icon-2x.png',
   './vendor/leaflet/images/marker-shadow.png',
   './vendor/leaflet/images/layers.png',
   './vendor/leaflet/images/layers-2x.png',
-  './js/deploy-config.js?v=145',
-  './js/supabase-config.js?v=145',
-  './js/db.js?v=145',
-  './js/auth.js?v=145',
-  './js/app.js?v=145',
-  './js/billing.js?v=145',
-  './js/history.js?v=145',
-  './js/customers.js?v=145',
-  './js/suppliers.js?v=145',
-  './js/collection.js?v=145',
-  './js/expenses.js?v=145',
-  './js/pdf.js?v=145',
-  './js/reports.js?v=145',
-  './js/inventory.js?v=145',
-  './js/share.js?v=145',
-  './js/receipt-print.js?v=145',
-  './js/clear-inputs.js?v=132',
+  './js/deploy-config.js?v=146',
+  './js/supabase-config.js?v=146',
+  './js/db.js?v=154',
+  './js/auth.js?v=146',
+  './js/app.js?v=146',
+  './js/billing.js?v=146',
+  './js/history.js?v=146',
+  './js/customers.js?v=146',
+  './js/suppliers.js?v=154',
+  './js/collection.js?v=146',
+  './js/expenses.js?v=146',
+  './js/pdf.js?v=146',
+  './js/reports.js?v=156',
+  './js/inventory.js?v=146',
+  './js/share.js?v=146',
+  './js/receipt-print.js?v=146',
+  './js/receipt-preview.js?v=146',
+  './js/clear-inputs.js?v=147',
   './icons/logo-print.png'
 ];
 
@@ -96,8 +98,10 @@ self.addEventListener('fetch', (e) => {
           return res;
         })
         .catch(() =>
-          caches.open(CACHE_NAME).then((cache) =>
-            cache.match(e.request) || cache.match('./index.html') || new Response('Offline', { status: 504 })
+          caches.open(CACHE_NAME).then(async (cache) =>
+            (await cache.match(e.request, { ignoreSearch: true })) ||
+            (await cache.match('./index.html')) ||
+            new Response('Offline', { status: 504 })
           )
         )
     );
@@ -125,7 +129,7 @@ self.addEventListener('fetch', (e) => {
           return fetchPromise.then((res) => {
             if (res) return res;
             if (e.request.destination === 'document') {
-              return cache.match('./index.html') || new Response('Offline', { status: 504 });
+              return cache.match('./index.html').then((page) => page || new Response('Offline', { status: 504 }));
             }
             return new Response('', { status: 504, statusText: 'Offline' });
           });

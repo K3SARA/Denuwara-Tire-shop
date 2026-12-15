@@ -15,7 +15,13 @@ class ClearInputsManager {
   setBtnVisibility(input, btn) {
     const hasValue = String(input.value || '').length > 0;
     const canEdit = !input.disabled && !input.readOnly;
-    btn.classList.toggle('visible', hasValue && canEdit);
+    const focused = document.activeElement === input;
+    // Small fields (e.g. Qty) have no room for the button without hiding the value.
+    const roomy = input.clientWidth >= 110;
+    const show = hasValue && canEdit && focused && roomy;
+    btn.classList.toggle('visible', show);
+    // Reserve space for the button only while it is shown, so it never covers text.
+    input.classList.toggle('has-clear', show);
   }
 
   enhanceInput(input) {
@@ -41,7 +47,7 @@ class ClearInputsManager {
     btn.type = 'button';
     btn.className = 'clear-input-btn';
     btn.setAttribute('aria-label', 'Clear input');
-    btn.innerText = 'x';
+    btn.textContent = '×';
     wrapper.appendChild(btn);
 
     const sync = () => this.setBtnVisibility(input, btn);

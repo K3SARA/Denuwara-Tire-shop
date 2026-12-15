@@ -78,6 +78,16 @@ class SuppliersPage {
       this.payments = payments || [];
       this.productsCache = products || [];
 
+      // Once per session: repair stored supplier balances that drifted from the records.
+      if (!this.balancesChecked) {
+        this.balancesChecked = true;
+        const drifted = this.suppliers.some((s) => s.currentBalance === undefined
+          || Money.round(s.currentBalance) !== this.computeSupplierBalance(s).balance);
+        if (drifted && window.db.recalculateSupplierBalances) {
+          window.db.recalculateSupplierBalances().catch((err) => console.warn('Supplier balance repair failed:', err));
+        }
+      }
+
       this.updateMetrics();
       this.updateFilterBadges();
       this.renderList(this.getFilteredSuppliers());
@@ -108,8 +118,49 @@ class SuppliersPage {
       totalPaid,
       balance,
       purchasesCount: suppPurchases.length,
-      paymentsCount: suppPayments.length
+      paymentsCount: suppPayments.length,
+      billPaidCount: suppPurchases.filter((p) => Money.isPositive(p.paidAmount)).length
     };
+  }
+
+  /**
+   * Work out how much is still due on each bill. Separate payments (and any
+   * extra paid on a bill beyond its total) are applied oldest debt first:
+   * opening due, then bills from oldest to newest. Display only: saved
+   * records are not changed.
+   * Returns { opening: remainingOpening, bills: Map(purchaseId -> { remaining, coveredLater }) }.
+   */
+  allocateSupplierDues(supplier, purchases, payments) {
+    const id = Number(supplier && supplier.id);
+    const bills = (purchases || [])
+      .filter((p) => Number(p.supplierId) === id)
+      .slice()
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (a.timestamp || 0) - (b.timestamp || 0) || (a.id || 0) - (b.id || 0));
+
+    let credit = (payments || [])
+      .filter((pay) => Number(pay.supplierId) === id)
+      .reduce((sum, pay) => Money.add(sum, pay.amount || 0), 0);
+    bills.forEach((p) => {
+      const extra = Money.subtract(p.paidAmount || 0, p.totalAmount || 0);
+      if (Money.isPositive(extra)) credit = Money.add(credit, extra);
+    });
+
+    const take = (due) => {
+      const used = Money.isGreaterThan(credit, due) ? due : credit;
+      credit = Money.subtract(credit, used);
+      return used;
+    };
+
+    const openingDue = Money.clampZero((supplier && supplier.openingBalance) || 0);
+    const openingRemaining = Money.subtract(openingDue, take(openingDue));
+
+    const result = new Map();
+    bills.forEach((p) => {
+      const billDue = Money.clampZero(Money.subtract(p.totalAmount || 0, p.paidAmount || 0));
+      const coveredLater = take(billDue);
+      result.set(p.id, { remaining: Money.subtract(billDue, coveredLater), coveredLater });
+    });
+    return { opening: openingRemaining, bills: result };
   }
 
   updateMetrics() {
@@ -336,6 +387,11 @@ class SuppliersPage {
     const address = (addressInput?.value || '').trim();
     const bank = (bankInput?.value || '').trim();
     const opening = parseFloat(openingInput?.value || '0') || 0;
+    if (opening < 0) {
+      alert('Opening due cannot be negative.');
+      openingInput?.focus();
+      return;
+    }
 
     await window.app?.withLoading(async () => {
       if (id) {
@@ -362,7 +418,25 @@ class SuppliersPage {
   }
 
   // =================== RECORD PURCHASE / STOCK IN ===================
+  setPurchaseModalMode(editing) {
+    this.editingPurchaseId = editing ? editing.id : null;
+    const title = document.getElementById('purchase-modal-title');
+    const subtitle = document.getElementById('purchase-modal-subtitle');
+    const saveBtn = document.getElementById('purchase-modal-save');
+    const select = document.getElementById('purchase-supplier-select');
+    if (title) title.textContent = editing ? 'Edit Purchase' : 'Record Stock-In';
+    if (subtitle) {
+      subtitle.textContent = editing
+        ? `Bill #${editing.invoiceNumber || editing.id} \u2022 stock and balance will be adjusted`
+        : 'Goods received from a supplier';
+    }
+    if (saveBtn) saveBtn.textContent = editing ? 'Save Changes' : 'Save Stock-In';
+    // The supplier of an existing purchase can't be changed.
+    if (select) select.disabled = !!editing;
+  }
+
   openPurchaseModal(preselectedSupplierId = null) {
+    this.setPurchaseModalMode(null);
     const select = document.getElementById('purchase-supplier-select');
     if (select) {
       select.innerHTML = '<option value="">Select Supplier...</option>' + this.suppliers.map((s) => `
@@ -402,28 +476,41 @@ class SuppliersPage {
     const row = document.createElement('div');
     row.id = rowId;
     row.className = 'purchase-item-row';
-    row.style.cssText = 'background: var(--bg-surface, #f9fafb); border: 1px solid var(--border-color, #e5e7eb); border-radius: 8px; padding: 10px; display: grid; grid-template-columns: 2fr 1fr 1.2fr auto; gap: 8px; align-items: end;';
+    const itemNumber = container.querySelectorAll('.purchase-item-row').length + 1;
 
     row.innerHTML = `
-      <div style="position: relative;">
-        <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 3px;">Product</label>
-        <input type="text" class="input-field pur-item-name" placeholder="Type or select product..." value="${this.escapeHtml(initial.name || '')}" style="font-size: 0.85rem;" autocomplete="off" />
-        <div class="pur-product-dropdown customer-dropdown" style="display: none; position: absolute; left: 0; right: 0; z-index: 100; max-height: 180px; overflow-y: auto;"></div>
+      <div class="pm-item-head">
+        <span class="pm-item-label">Item <span class="pm-item-num">${itemNumber}</span></span>
+        <button type="button" class="pm-item-remove" onclick="suppliersPage.removePurchaseItemRow('${rowId}')" title="Remove item" aria-label="Remove item">&times;</button>
       </div>
-      <div>
-        <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 3px;">Qty</label>
-        <input type="number" class="input-field pur-item-qty" placeholder="1" value="${initial.qty || '1'}" min="1" step="1" style="font-size: 0.85rem;" oninput="suppliersPage.updatePurchaseTotals()" />
+      <div class="input-group pm-item-product">
+        <label>Product</label>
+        <input type="text" class="input-field pur-item-name" placeholder="Search or type product name" value="${this.escapeHtml(initial.name || '')}" autocomplete="off" />
+        <div class="pur-product-dropdown customer-dropdown"></div>
       </div>
-      <div>
-        <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted); display: block; margin-bottom: 3px;">Cost Rate (LKR)</label>
-        <input type="number" class="input-field pur-item-cost" placeholder="0.00" value="${initial.cost || ''}" step="0.01" style="font-size: 0.85rem;" oninput="suppliersPage.updatePurchaseTotals()" />
-      </div>
-      <div>
-        <button type="button" class="btn-tool" onclick="suppliersPage.removePurchaseItemRow('${rowId}')" title="Remove Item" style="color: #ef4444; padding: 7px 10px; height: 38px;">&times;</button>
+      <div class="pm-item-numbers">
+        <div class="input-group">
+          <label>Qty</label>
+          <input type="number" class="input-field pur-item-qty" placeholder="1" value="${initial.qty || '1'}" min="1" step="1" inputmode="numeric" oninput="suppliersPage.updatePurchaseTotals()" />
+        </div>
+        <div class="input-group">
+          <label>Cost each (LKR)</label>
+          <input type="number" class="input-field pur-item-cost" placeholder="0.00" value="${initial.cost || ''}" min="0" step="0.01" inputmode="decimal" oninput="suppliersPage.updatePurchaseTotals()" />
+        </div>
+        <div class="pm-item-line">
+          <span>Line total</span>
+          <strong class="pur-item-line-total">LKR 0</strong>
+        </div>
       </div>
     `;
 
     container.appendChild(row);
+    this.updatePurchaseTotals();
+    // Only jump to a blank row the user just added, not to rows being pre-filled.
+    if (itemNumber > 1 && !initial.name) {
+      row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      row.querySelector('.pur-item-name')?.focus();
+    }
 
     // Bind product autocomplete on the row
     const nameInput = row.querySelector('.pur-item-name');
@@ -479,11 +566,18 @@ class SuppliersPage {
     const rows = document.querySelectorAll('.purchase-item-row');
     let total = 0;
 
-    rows.forEach((row) => {
+    rows.forEach((row, index) => {
       const qty = parseFloat(row.querySelector('.pur-item-qty')?.value || '0') || 0;
       const cost = parseFloat(row.querySelector('.pur-item-cost')?.value || '0') || 0;
-      total = Money.add(total, Money.multiply(cost, qty));
+      const line = Money.multiply(cost, qty);
+      total = Money.add(total, line);
+      const lineEl = row.querySelector('.pur-item-line-total');
+      if (lineEl) lineEl.textContent = `LKR ${this.formatAmount(line)}`;
+      const numEl = row.querySelector('.pm-item-num');
+      if (numEl) numEl.textContent = String(index + 1);
     });
+    // Hide the remove button when only one item is left.
+    rows.forEach((row) => row.classList.toggle('is-only', rows.length === 1));
 
     const totalEl = document.getElementById('purchase-total-display');
     if (totalEl) totalEl.textContent = `LKR ${this.formatAmount(total)}`;
@@ -505,10 +599,9 @@ class SuppliersPage {
     const due = Money.clampZero(Money.subtract(total, paid));
 
     const dueEl = document.getElementById('purchase-due-display');
-    if (dueEl) {
-      dueEl.textContent = `LKR ${this.formatAmount(due)}`;
-      dueEl.style.color = due > 0 ? '#dc2626' : '#059669';
-    }
+    if (dueEl) dueEl.textContent = `LKR ${this.formatAmount(due)}`;
+    // Colour the whole balance row: red while we still owe, green when fully paid.
+    document.getElementById('purchase-due-row')?.classList.toggle('is-clear', due <= 0);
   }
 
   async savePurchase() {
@@ -534,10 +627,12 @@ class SuppliersPage {
     const items = [];
     let total = 0;
 
+    let hasNegative = false;
     rows.forEach((row) => {
       const name = (row.querySelector('.pur-item-name')?.value || '').trim();
       const qty = parseFloat(row.querySelector('.pur-item-qty')?.value || '0') || 0;
       const cost = parseFloat(row.querySelector('.pur-item-cost')?.value || '0') || 0;
+      if (qty < 0 || cost < 0) hasNegative = true;
 
       if (name && qty > 0) {
         items.push({ name, qty, cost, total: Money.multiply(cost, qty) });
@@ -545,6 +640,10 @@ class SuppliersPage {
       }
     });
 
+    if (hasNegative) {
+      alert('Quantity and cost cannot be negative.');
+      return;
+    }
     if (!items.length) {
       alert('Please add at least one supplied item with quantity.');
       return;
@@ -552,10 +651,53 @@ class SuppliersPage {
 
     const paidInput = document.getElementById('purchase-paid-amount');
     const paidAmount = parseFloat(paidInput?.value || '0') || 0;
+    if (paidAmount < 0) {
+      alert('Paid amount cannot be negative.');
+      paidInput?.focus();
+      return;
+    }
+    if (Money.isGreaterThan(paidAmount, total)) {
+      const extra = Money.subtract(paidAmount, total);
+      const ok = confirm(
+        `Paid amount (LKR ${this.formatAmount(paidAmount)}) is more than the bill total (LKR ${this.formatAmount(total)}).\n\n`
+        + `The extra LKR ${this.formatAmount(extra)} will be kept as an advance with this supplier.\n\nSave anyway?`
+      );
+      if (!ok) {
+        paidInput?.focus();
+        return;
+      }
+    }
     const balanceAmount = Money.clampZero(Money.subtract(total, paidAmount));
 
+    if (this.editingPurchaseId) {
+      const editingId = this.editingPurchaseId;
+      await window.app?.withLoading(async () => {
+        const res = await window.db.updatePurchase(editingId, {
+          invoiceNumber: invoiceNo,
+          date,
+          items,
+          totalAmount: total,
+          paidAmount,
+          paymentMethod,
+          autoUpdateStock,
+          notes
+        });
+        if (!res || !res.ok) {
+          alert((res && res.error) || 'Failed to update purchase.');
+          return;
+        }
+        this.setPurchaseModalMode(null);
+        window.app?.closeModal('purchase-modal');
+        await this.render();
+        if (this.currentProfileSupplierId) {
+          await this.openProfileModal(this.currentProfileSupplierId);
+        }
+      }, 'Saving changes...', 'Adjusting stock and dues');
+      return;
+    }
+
     await window.app?.withLoading(async () => {
-      await window.db.addPurchase({
+      const addRes = await window.db.addPurchase({
         invoiceNumber: invoiceNo,
         supplierId,
         supplierName,
@@ -568,6 +710,10 @@ class SuppliersPage {
         autoUpdateStock,
         notes
       });
+      if (addRes && addRes.ok === false) {
+        alert(addRes.error || 'Failed to save purchase.');
+        return;
+      }
 
       window.app?.closeModal('purchase-modal');
       await this.render();
@@ -578,9 +724,18 @@ class SuppliersPage {
   }
 
   // =================== PAY SUPPLIER DUE ===================
+  setPaymentModalMode(editing) {
+    this.editingPayment = editing || null;
+    const title = document.getElementById('supp-pay-title');
+    const saveBtn = document.getElementById('supp-pay-save');
+    if (title) title.textContent = editing ? 'Edit Payment' : 'Pay Supplier';
+    if (saveBtn) saveBtn.textContent = editing ? 'Save Changes' : 'Record Payment';
+  }
+
   openPaymentModal(supplierId) {
     const s = this.suppliers.find((item) => Number(item.id) === Number(supplierId));
     if (!s) return;
+    this.setPaymentModalMode(null);
 
     const idInput = document.getElementById('supp-pay-supplier-id');
     const nameEl = document.getElementById('supp-pay-supplier-name');
@@ -595,10 +750,10 @@ class SuppliersPage {
 
     if (idInput) idInput.value = s.id;
     if (nameEl) nameEl.textContent = s.name;
-    if (dueBadge) {
-      dueBadge.textContent = `Due LKR ${this.formatAmount(dueAmount)}`;
-      dueBadge.style.color = dueAmount > 0 ? '#dc2626' : '#059669';
-    }
+    if (dueBadge) dueBadge.textContent = `LKR ${this.formatAmount(dueAmount)}`;
+    const dueLabel = document.getElementById('supp-pay-due-label');
+    if (dueLabel) dueLabel.textContent = 'Balance we owe';
+    document.getElementById('supp-pay-due-row')?.classList.toggle('is-clear', dueAmount <= 0);
 
     if (bankHint) {
       if (s.bankDetails) {
@@ -612,6 +767,10 @@ class SuppliersPage {
     if (amountInput) amountInput.value = dueAmount > 0 ? dueAmount : '';
     if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
     if (refInput) refInput.value = '';
+    ['supp-pay-cheque-no', 'supp-pay-cheque-date', 'supp-pay-cheque-bank'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
 
     const methodSelect = document.getElementById('supp-pay-method');
     if (methodSelect) methodSelect.value = 'bank';
@@ -625,8 +784,9 @@ class SuppliersPage {
     const s = this.suppliers.find((item) => Number(item.id) === Number(idInput?.value));
     if (!s) return;
     const info = this.computeSupplierBalance(s);
+    const editingAmount = this.editingPayment ? Money.round(this.editingPayment.amount || 0) : 0;
     const amountInput = document.getElementById('supp-pay-amount');
-    if (amountInput) amountInput.value = Math.max(0, info.balance);
+    if (amountInput) amountInput.value = Math.max(0, Money.add(info.balance, editingAmount));
   }
 
   toggleChequeFields() {
@@ -650,6 +810,23 @@ class SuppliersPage {
       return;
     }
 
+    const supplierForDue = this.suppliers.find((item) => Number(item.id) === supplierId);
+    if (supplierForDue) {
+      const editingAmount = this.editingPayment ? Money.round(this.editingPayment.amount || 0) : 0;
+      const owed = Math.max(0, Money.add(this.computeSupplierBalance(supplierForDue).balance, editingAmount));
+      if (Money.isGreaterThan(amount, owed)) {
+        const extra = Money.subtract(amount, owed);
+        const ok = confirm(
+          `You owe this supplier LKR ${this.formatAmount(owed)}, but this payment is LKR ${this.formatAmount(amount)}.\n\n`
+          + `The extra LKR ${this.formatAmount(extra)} will be kept as an advance with this supplier.\n\nSave anyway?`
+        );
+        if (!ok) {
+          amountInput?.focus();
+          return;
+        }
+      }
+    }
+
     const methodSelect = document.getElementById('supp-pay-method');
     const method = methodSelect?.value || 'cash';
     const dateInput = document.getElementById('supp-pay-date');
@@ -663,6 +840,24 @@ class SuppliersPage {
       const d = document.getElementById('supp-pay-cheque-date')?.value || '';
       const b = document.getElementById('supp-pay-cheque-bank')?.value || '';
       chequeDetails = { chequeNo: no, chequeDate: d, bank: b };
+    }
+
+    if (this.editingPayment) {
+      const editingId = this.editingPayment.id;
+      await window.app?.withLoading(async () => {
+        const res = await window.db.updateSupplierPayment(editingId, { amount, method, chequeDetails, reference, date });
+        if (!res || !res.ok) {
+          alert((res && res.error) || 'Failed to update payment.');
+          return;
+        }
+        this.setPaymentModalMode(null);
+        window.app?.closeModal('supplier-payment-modal');
+        await this.render();
+        if (this.currentProfileSupplierId) {
+          await this.openProfileModal(this.currentProfileSupplierId);
+        }
+      }, 'Saving changes...', 'Updating supplier balance');
+      return;
     }
 
     await window.app?.withLoading(async () => {
@@ -715,6 +910,7 @@ class SuppliersPage {
     if (phoneWrap && phoneText) {
       if (s.phone) {
         phoneText.textContent = s.phone;
+        phoneWrap.setAttribute('href', `tel:${String(s.phone).replace(/[^\d+]/g, '')}`);
         phoneWrap.style.display = 'inline-flex';
       } else {
         phoneWrap.style.display = 'none';
@@ -736,23 +932,11 @@ class SuppliersPage {
     const isAdvance = info.balance < 0;
 
     if (statusBadge) {
-      if (isDue) {
-        statusBadge.textContent = `Due LKR ${this.formatAmount(info.balance)}`;
-        statusBadge.className = 'profile-status-badge' + (isDue ? ' is-due' : '');
-        statusBadge.style.background = '#fef2f2';
-        statusBadge.style.color = '#dc2626';
-        statusBadge.style.border = '1px solid #fca5a5';
-      } else if (isAdvance) {
-        statusBadge.textContent = `-LKR ${this.formatAmount(Math.abs(info.balance))}`;
-        statusBadge.style.background = '#ecfdf5';
-        statusBadge.style.color = '#047857';
-        statusBadge.style.border = '1px solid #a7f3d0';
-      } else {
-        statusBadge.textContent = 'Clear / Paid';
-        statusBadge.style.background = '#ecfdf5';
-        statusBadge.style.color = '#047857';
-        statusBadge.style.border = '1px solid #a7f3d0';
-      }
+      statusBadge.removeAttribute('style');
+      statusBadge.className = 'sp-badge ' + (isDue ? 'is-due' : 'is-clear');
+      if (isDue) statusBadge.textContent = 'Payment due';
+      else if (isAdvance) statusBadge.textContent = 'Advance paid';
+      else statusBadge.textContent = 'All paid';
     }
 
     // Financial Cards
@@ -765,15 +949,40 @@ class SuppliersPage {
     const purchasesTotalEl = document.getElementById('supp-stat-purchases-total');
 
     if (paidEl) paidEl.textContent = `LKR ${this.formatAmount(info.totalPaid)}`;
-    if (paidCountEl) paidCountEl.textContent = `${info.paymentsCount} payments made`;
-    if (dueEl) {
-      dueEl.textContent = `LKR ${this.formatAmount(Math.max(0, info.balance))}`;
-      dueEl.style.color = isDue ? '#dc2626' : 'var(--text-main)';
+    if (paidCountEl) {
+      const parts = [];
+      if (info.billPaidCount) parts.push(`on ${info.billPaidCount} bill${info.billPaidCount === 1 ? '' : 's'}`);
+      if (info.paymentsCount) parts.push(`${info.paymentsCount} payment${info.paymentsCount === 1 ? '' : 's'}`);
+      paidCountEl.textContent = parts.length ? parts.join(' + ') : 'Nothing paid yet';
     }
-    if (dueSubEl) dueSubEl.textContent = isDue ? 'Pending payable balance' : 'No balance owed';
+    if (dueEl) dueEl.textContent = `LKR ${this.formatAmount(Math.abs(info.balance))}`;
+    if (dueSubEl) {
+      if (isDue) dueSubEl.textContent = 'Still to be paid to this supplier';
+      else if (isAdvance) dueSubEl.textContent = 'Paid in advance (supplier owes stock)';
+      else dueSubEl.textContent = 'Nothing owed - all settled';
+    }
+    const dueCard = document.getElementById('supp-due-card');
+    if (dueCard) {
+      dueCard.classList.toggle('is-due', isDue);
+      dueCard.classList.toggle('is-clear', !isDue);
+      const labelEl = dueCard.querySelector('.sp-balance-label');
+      if (labelEl) labelEl.textContent = isAdvance ? 'Advance with supplier' : 'Balance we owe';
+    }
     if (openingEl) openingEl.textContent = `LKR ${this.formatAmount(info.opening)}`;
-    if (purchasesCountEl) purchasesCountEl.textContent = info.purchasesCount;
-    if (purchasesTotalEl) purchasesTotalEl.textContent = `Total: LKR ${this.formatAmount(info.totalPurchased)}`;
+    if (purchasesCountEl) purchasesCountEl.textContent = `${info.purchasesCount} bill${info.purchasesCount === 1 ? '' : 's'}`;
+    if (purchasesTotalEl) purchasesTotalEl.textContent = `LKR ${this.formatAmount(info.totalPurchased)}`;
+
+    // Main action: "Pay" when money is owed, otherwise "Record Stock-In".
+    const payBtn = document.getElementById('supp-profile-btn-pay');
+    const stockBtn = document.getElementById('supp-profile-btn-stock');
+    if (payBtn && stockBtn) {
+      payBtn.className = isDue ? 'btn-primary' : 'btn-tool';
+      stockBtn.className = isDue ? 'btn-tool' : 'btn-primary';
+      payBtn.textContent = isDue ? 'Pay Due' : 'Add Payment';
+      // Keep the highlighted (primary) button first.
+      if (isDue) payBtn.parentNode.insertBefore(payBtn, stockBtn);
+      else stockBtn.parentNode.insertBefore(stockBtn, payBtn);
+    }
 
     // Tab counts
     const tabPurchases = document.getElementById('supp-tab-count-purchases');
@@ -781,6 +990,7 @@ class SuppliersPage {
     if (tabPurchases) tabPurchases.textContent = this.currentProfilePurchases.length;
     if (tabPayments) tabPayments.textContent = this.currentProfilePayments.length;
 
+    this.currentProfileAllocation = this.allocateSupplierDues(s, this.currentProfilePurchases, this.currentProfilePayments);
     this.switchProfileView('purchases');
     this.renderProfilePurchases(this.currentProfilePurchases);
     this.renderProfilePayments(this.currentProfilePayments);
@@ -820,29 +1030,39 @@ class SuppliersPage {
     if (emptyState) emptyState.classList.add('hidden');
 
     tbody.innerHTML = purchases.map((p) => {
-      const itemsSummary = (p.items || []).map((i) => `${i.name} (x${i.qty})`).join(', ') || 'Stock Inward';
-      const isDue = Money.isPositive(p.balanceAmount);
+      const items = p.items || [];
+      const itemsSummary = items.map((i) => `${i.name} \u00d7 ${i.qty}`).join(', ') || 'Stock inward';
+      const alloc = this.currentProfileAllocation?.bills.get(p.id);
+      const remaining = alloc ? alloc.remaining : Money.clampZero(p.balanceAmount);
+      const isDue = Money.isPositive(remaining);
+      const paidSoFar = Money.subtract(p.totalAmount || 0, remaining);
+      const ref = p.invoiceNumber ? `Bill #${p.invoiceNumber}` : `Purchase #${p.id}`;
 
       return `
-        <tr>
-          <td>
-            <div class="rec-ref-pill">#${this.escapeHtml(p.invoiceNumber || p.id)}</div>
-            <div class="rec-date-sub" style="margin-top: 3px;">${this.escapeHtml(p.date || '')}</div>
-          </td>
-          <td>
-            <div style="font-size: 0.78rem; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${this.escapeHtml(itemsSummary)}">${this.escapeHtml(itemsSummary)}</div>
-          </td>
-          <td>
-            <div style="font-weight: 600;">LKR ${this.formatAmount(p.totalAmount)}</div>
-            <div class="rec-date-sub">Paid: LKR ${this.formatAmount(p.paidAmount)}</div>
-          </td>
-          <td style="text-align: right;">
-            ${isDue ? `<span class="customers-due" style="font-weight: 700;">Due LKR ${this.formatAmount(p.balanceAmount)}</span>` : `<span class="customers-paid" style="font-weight: 700;">Paid ✓</span>`}
-          </td>
-          <td style="text-align: center;">
-            <button type="button" class="btn-profile-tool" onclick="suppliersPage.deletePurchaseRecord(${p.id})" title="Delete Purchase" style="color: #ef4444; padding: 4px 8px;">&times;</button>
-          </td>
-        </tr>
+        <div class="sp-row sp-row-clickable" role="button" tabindex="0" title="View purchase details" onclick="suppliersPage.openPurchaseView(${p.id})" onkeydown="if(event.key==='Enter'){suppliersPage.openPurchaseView(${p.id})}">
+          <div class="sp-row-top">
+            <div class="sp-row-title">
+              <strong>${this.escapeHtml(ref)}</strong>
+              <span>${this.escapeHtml(p.date || '')}</span>
+            </div>
+            <div class="sp-row-amount">LKR ${this.formatAmount(p.totalAmount)}</div>
+          </div>
+          <div class="sp-row-items">${this.escapeHtml(itemsSummary)}</div>
+          <div class="sp-row-bottom">
+            <span class="sp-row-muted">Paid LKR ${this.formatAmount(Math.max(0, paidSoFar))}</span>
+            <div class="sp-row-end">
+              ${isDue
+                ? `<span class="sp-pill is-due">Due LKR ${this.formatAmount(remaining)}</span>`
+                : '<span class="sp-pill is-clear">Paid \u2713</span>'}
+              <button type="button" class="sp-row-edit" onclick="event.stopPropagation(); suppliersPage.openEditPurchase(${p.id})" title="Edit purchase" aria-label="Edit purchase">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+              <button type="button" class="sp-row-delete" onclick="event.stopPropagation(); suppliersPage.deletePurchaseRecord(${p.id})" title="Delete purchase" aria-label="Delete purchase">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
       `;
     }).join('');
   }
@@ -861,27 +1081,223 @@ class SuppliersPage {
 
     tbody.innerHTML = payments.map((pay) => {
       const methodLabel = ({ cash: 'Cash', bank: 'Bank Transfer', cheque: 'Cheque' })[pay.method] || pay.method;
+      const details = [
+        pay.reference,
+        pay.chequeNo ? `Cheque ${pay.chequeNo}${pay.bank ? ` (${pay.bank})` : ''}` : ''
+      ].filter(Boolean).join(' \u2022 ');
       return `
-        <tr>
-          <td>
-            <div style="font-weight: 600; font-size: 0.82rem;">${this.escapeHtml(pay.date || '')}</div>
-          </td>
-          <td>
-            <div style="font-size: 0.8rem;">${this.escapeHtml(pay.reference || '-')}</div>
-            ${pay.chequeNo ? `<div class="rec-date-sub">Cheque: ${this.escapeHtml(pay.chequeNo)} (${this.escapeHtml(pay.bank || '')})</div>` : ''}
-          </td>
-          <td>
-            <span class="rec-ref-pill" style="font-size: 0.75rem;">${this.escapeHtml(methodLabel)}</span>
-          </td>
-          <td style="text-align: right; font-weight: 700; color: #047857;">
-            LKR ${this.formatAmount(pay.amount)}
-          </td>
-          <td style="text-align: center;">
-            <button type="button" class="btn-profile-tool" onclick="suppliersPage.deletePaymentRecord(${pay.id})" title="Delete Payment" style="color: #ef4444; padding: 4px 8px;">&times;</button>
-          </td>
-        </tr>
+        <div class="sp-row sp-row-clickable" role="button" tabindex="0" title="View payment details" onclick="suppliersPage.openPaymentView(${pay.id})" onkeydown="if(event.key==='Enter'){suppliersPage.openPaymentView(${pay.id})}">
+          <div class="sp-row-top">
+            <div class="sp-row-title">
+              <strong>${this.escapeHtml(pay.date || '')}</strong>
+              <span class="sp-pill">${this.escapeHtml(methodLabel)}</span>
+            </div>
+            <div class="sp-row-amount is-paid">LKR ${this.formatAmount(pay.amount)}</div>
+          </div>
+          <div class="sp-row-bottom">
+            <span class="sp-row-muted">${this.escapeHtml(details || 'No reference')}</span>
+            <div class="sp-row-end">
+              <button type="button" class="sp-row-edit" onclick="event.stopPropagation(); suppliersPage.openEditPayment(${pay.id})" title="Edit payment" aria-label="Edit payment">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+              <button type="button" class="sp-row-delete" onclick="event.stopPropagation(); suppliersPage.deletePaymentRecord(${pay.id})" title="Delete payment" aria-label="Delete payment">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
       `;
     }).join('');
+  }
+
+  async openPurchaseView(purchaseId) {
+    const p = await window.db.getPurchaseById(purchaseId);
+    if (!p) {
+      alert('This purchase could not be found. It may have been deleted.');
+      return;
+    }
+    const set = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    const methodLabels = { cash: 'Cash', bank: 'Bank Transfer', cheque: 'Cheque', credit: 'Credit', partially_paid: 'Partly paid' };
+
+    set('pv-title', p.invoiceNumber ? `Bill #${p.invoiceNumber}` : `Purchase #${p.id}`);
+    set('pv-subtitle', [p.date, p.supplierName].filter(Boolean).join(' \u2022 '));
+
+    const itemsEl = document.getElementById('pv-items');
+    if (itemsEl) {
+      const items = p.items || [];
+      itemsEl.innerHTML = items.length ? items.map((i) => {
+        const qty = Number(i.qty) || 0;
+        const cost = Number(i.cost || i.price) || 0;
+        const line = i.total !== undefined ? i.total : Money.multiply(cost, qty);
+        return `
+          <div class="pv-item">
+            <div class="pv-item-main">
+              <strong>${this.escapeHtml(i.name || '-')}</strong>
+              <span>${qty} \u00d7 LKR ${this.formatAmount(cost)}</span>
+            </div>
+            <div class="pv-item-total">LKR ${this.formatAmount(line)}</div>
+          </div>
+        `;
+      }).join('') : '<div class="pv-empty">No items on this bill.</div>';
+    }
+
+    // Work out what is really left on this bill after later supplier payments.
+    let remaining = Money.clampZero(p.balanceAmount);
+    let coveredLater = 0;
+    const supplier = this.suppliers.find((x) => Number(x.id) === Number(p.supplierId));
+    if (supplier) {
+      const [allPurchases, allPayments] = await Promise.all([
+        window.db.getPurchases(p.supplierId),
+        window.db.getSupplierPayments(p.supplierId)
+      ]);
+      const alloc = this.allocateSupplierDues(supplier, allPurchases, allPayments).bills.get(p.id);
+      if (alloc) {
+        remaining = alloc.remaining;
+        coveredLater = alloc.coveredLater;
+      }
+    }
+
+    set('pv-total', `LKR ${this.formatAmount(p.totalAmount)}`);
+    set('pv-paid', `LKR ${this.formatAmount(p.paidAmount)}`);
+    set('pv-method', Money.isPositive(p.paidAmount) ? (methodLabels[p.paymentMethod] || p.paymentMethod || '-') : 'Not paid yet');
+    const laterWrap = document.getElementById('pv-later-wrap');
+    if (laterWrap) laterWrap.style.display = Money.isPositive(coveredLater) ? '' : 'none';
+    set('pv-later', `LKR ${this.formatAmount(coveredLater)}`);
+    set('pv-due', `LKR ${this.formatAmount(remaining)}`);
+    document.getElementById('pv-due-row')?.classList.toggle('is-clear', !Money.isPositive(remaining));
+    set('pv-stock', p.autoUpdateStock === false ? 'No' : 'Yes');
+
+    const notesWrap = document.getElementById('pv-notes-wrap');
+    if (notesWrap) notesWrap.style.display = p.notes ? '' : 'none';
+    set('pv-notes', p.notes || '');
+
+    const editBtn = document.getElementById('pv-edit-btn');
+    if (editBtn) {
+      editBtn.onclick = () => {
+        window.app?.closeModal('purchase-view-modal');
+        this.openEditPurchase(p.id);
+      };
+    }
+
+    window.app?.openModal('purchase-view-modal');
+  }
+
+  async openEditPurchase(purchaseId) {
+    const p = await window.db.getPurchaseById(purchaseId);
+    if (!p) {
+      alert('This purchase could not be found. It may have been deleted.');
+      return;
+    }
+
+    // Reuse the Stock-In form, then fill it with this bill.
+    this.openPurchaseModal(p.supplierId);
+    this.setPurchaseModalMode(p);
+
+    const setVal = (id, value) => {
+      const el = document.getElementById(id);
+      if (el) el.value = value;
+    };
+    setVal('purchase-date', p.date || '');
+    setVal('purchase-invoice-no', p.invoiceNumber || '');
+    setVal('purchase-paid-amount', Money.isPositive(p.paidAmount) ? p.paidAmount : '');
+    if (['cash', 'bank', 'cheque'].includes(p.paymentMethod)) setVal('purchase-payment-method', p.paymentMethod);
+    setVal('purchase-notes', p.notes || '');
+    const autoStock = document.getElementById('purchase-auto-stock');
+    if (autoStock) autoStock.checked = p.autoUpdateStock !== false;
+
+    const itemsContainer = document.getElementById('purchase-items-list');
+    if (itemsContainer) itemsContainer.innerHTML = '';
+    this.purchaseRowCounter = 0;
+    const items = (p.items && p.items.length) ? p.items : [{}];
+    items.forEach((i) => this.addPurchaseItemRow({ name: i.name, qty: i.qty, cost: i.cost || i.price || '' }));
+    document.querySelector('#purchase-modal .pm-body')?.scrollTo(0, 0);
+    this.updatePurchaseTotals();
+  }
+
+  async openPaymentView(paymentId) {
+    const pay = await window.db.getSupplierPaymentById(paymentId);
+    if (!pay) {
+      alert('This payment could not be found. It may have been deleted.');
+      return;
+    }
+    const set = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    const methodLabel = ({ cash: 'Cash', bank: 'Bank Transfer', cheque: 'Cheque' })[pay.method] || pay.method || '-';
+
+    set('payv-subtitle', pay.supplierName || '');
+    set('payv-amount', `LKR ${this.formatAmount(pay.amount)}`);
+    set('payv-date', pay.date || '-');
+    set('payv-method', methodLabel);
+
+    const isCheque = pay.method === 'cheque';
+    const chequeWrap = document.getElementById('payv-cheque-wrap');
+    if (chequeWrap) chequeWrap.style.display = isCheque ? '' : 'none';
+    set('payv-cheque-no', pay.chequeNo || '-');
+    set('payv-cheque-date', pay.chequeDate || '-');
+    set('payv-cheque-bank', pay.bank || '-');
+
+    const balanceWrap = document.getElementById('payv-balance-wrap');
+    if (balanceWrap) balanceWrap.style.display = pay.afterBalance !== undefined ? '' : 'none';
+    if (pay.afterBalance !== undefined) {
+      set('payv-balance', pay.afterBalance < 0
+        ? `LKR ${this.formatAmount(Math.abs(pay.afterBalance))} advance`
+        : `LKR ${this.formatAmount(pay.afterBalance)}`);
+    }
+
+    const refWrap = document.getElementById('payv-ref-wrap');
+    if (refWrap) refWrap.style.display = pay.reference ? '' : 'none';
+    set('payv-ref', pay.reference || '');
+
+    const editBtn = document.getElementById('payv-edit-btn');
+    if (editBtn) {
+      editBtn.onclick = () => {
+        window.app?.closeModal('payment-view-modal');
+        this.openEditPayment(pay.id);
+      };
+    }
+
+    window.app?.openModal('payment-view-modal');
+  }
+
+  async openEditPayment(paymentId) {
+    const pay = await window.db.getSupplierPaymentById(paymentId);
+    if (!pay) {
+      alert('This payment could not be found. It may have been deleted.');
+      return;
+    }
+
+    // Reuse the payment form, then fill it with this payment.
+    this.openPaymentModal(pay.supplierId);
+    this.setPaymentModalMode(pay);
+
+    const setVal = (id, value) => {
+      const el = document.getElementById(id);
+      if (el) el.value = value;
+    };
+    setVal('supp-pay-amount', pay.amount);
+    setVal('supp-pay-date', pay.date || '');
+    setVal('supp-pay-reference', pay.reference || '');
+    if (['cash', 'bank', 'cheque'].includes(pay.method)) setVal('supp-pay-method', pay.method);
+    setVal('supp-pay-cheque-no', pay.chequeNo || '');
+    setVal('supp-pay-cheque-date', pay.chequeDate || '');
+    setVal('supp-pay-cheque-bank', pay.bank || '');
+    this.toggleChequeFields();
+
+    // Show what was owed before this payment, so "Pay full due" makes sense.
+    const s = this.suppliers.find((item) => Number(item.id) === Number(pay.supplierId));
+    if (s) {
+      const before = Math.max(0, Money.add(this.computeSupplierBalance(s).balance, pay.amount || 0));
+      const dueLabel = document.getElementById('supp-pay-due-label');
+      const dueBadge = document.getElementById('supp-pay-due-badge');
+      if (dueLabel) dueLabel.textContent = 'Owed before this payment';
+      if (dueBadge) dueBadge.textContent = `LKR ${this.formatAmount(before)}`;
+      document.getElementById('supp-pay-due-row')?.classList.toggle('is-clear', before <= 0);
+    }
   }
 
   payCurrentProfileSupplier() {

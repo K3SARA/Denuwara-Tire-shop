@@ -12,18 +12,18 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Denuwara Tyre Center" />
 
-    <link rel="manifest" href="./manifest.json?v=124" />
+    <link rel="manifest" href="./manifest.json?v=146" />
     <link rel="icon" href="./icons/logo.png" />
     <link rel="apple-touch-icon" href="./icons/logo.png" />
 
     <link rel="preload" href="./fonts/SamsungOne-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="./fonts/SamsungOne-700.woff2" as="font" type="font/woff2" crossorigin />
 
-    <link rel="stylesheet" href="css/variables.css?v=124" />
-    <link rel="stylesheet" href="css/base.css?v=124" />
-    <link rel="stylesheet" href="css/components.css?v=124" />
-    <link rel="stylesheet" href="css/pages.css?v=124" />
-    <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=124" />
+    <link rel="stylesheet" href="css/variables.css?v=146" />
+    <link rel="stylesheet" href="css/base.css?v=146" />
+    <link rel="stylesheet" href="css/components.css?v=147" />
+    <link rel="stylesheet" href="css/pages.css?v=156" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=146" />
   </head>
   <body>
     <div id="app">
@@ -1065,6 +1065,7 @@
                   <option value="payments">Payment Methods</option>
                   <option value="cheques">Cheque Details</option>
                   <option value="expenses">Expense Summary</option>
+                  <option value="suppliers">Supplier Purchases &amp; Payments</option>
                   <option value="dayclose">Day Close</option>
                   <option value="lowstock">Low Stock</option>
                   <option value="auditlog">Audit Log</option>
@@ -2146,7 +2147,7 @@
           </div>
           <div class="input-group" id="supplier-modal-opening-wrap">
             <label>Opening Due (We Owe Supplier)</label>
-            <input type="number" id="supplier-modal-opening" class="input-field" placeholder="0.00" step="0.01" />
+            <input type="number" id="supplier-modal-opening" class="input-field" placeholder="0.00" min="0" step="0.01" />
             <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 4px;">Initial unpaid balance owed before using this app.</div>
           </div>
           <div style="display: flex; gap: 10px; margin-top: 20px;">
@@ -2158,62 +2159,65 @@
 
       <!-- Record Stock-In / Supplier Purchase Modal -->
       <div id="purchase-modal" class="modal-overlay">
-        <div class="modal-content" style="max-width: 650px; width: 95%; max-height: 90vh; display: flex; flex-direction: column;">
+        <div class="modal-content pm-modal">
           <div class="modal-handle"></div>
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-            <h2 style="margin: 0; font-size: 1.2rem;">Record Stock-In / Purchase</h2>
-            <button type="button" class="btn-tool" onclick="app.closeModal('purchase-modal')" style="padding: 4px 10px;">&times;</button>
+          <div class="pm-header">
+            <div>
+              <h2 class="pm-title" id="purchase-modal-title">Record Stock-In</h2>
+              <p class="pm-subtitle" id="purchase-modal-subtitle">Goods received from a supplier</p>
+            </div>
+            <button type="button" class="pm-close" onclick="app.closeModal('purchase-modal')" aria-label="Close">&times;</button>
           </div>
-          <div style="flex: 1; overflow-y: auto; padding-right: 4px;">
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
-              <div class="input-group" style="margin-bottom: 0;">
-                <label>Supplier *</label>
-                <select id="purchase-supplier-select" class="input-field" style="height: 42px;">
+
+          <div class="pm-body">
+            <!-- 1. Supplier details -->
+            <section class="pm-section">
+              <div class="pm-section-title"><span class="pm-step">1</span>Supplier details</div>
+              <div class="input-group">
+                <label for="purchase-supplier-select">Supplier *</label>
+                <select id="purchase-supplier-select" class="input-field">
                   <option value="">Select Supplier...</option>
                 </select>
               </div>
-              <div class="input-group" style="margin-bottom: 0;">
-                <label>Date</label>
-                <input type="date" id="purchase-date" class="input-field" />
+              <div class="pm-grid-2">
+                <div class="input-group">
+                  <label for="purchase-date">Date</label>
+                  <input type="date" id="purchase-date" class="input-field" />
+                </div>
+                <div class="input-group">
+                  <label for="purchase-invoice-no">Invoice / Bill # <span class="pm-optional">(optional)</span></label>
+                  <input type="text" id="purchase-invoice-no" class="input-field" placeholder="e.g. INV-88421" />
+                </div>
               </div>
-            </div>
-            <div class="input-group">
-              <label>Supplier Invoice / Bill # (Optional)</label>
-              <input type="text" id="purchase-invoice-no" class="input-field" placeholder="e.g. INV-88421" />
-            </div>
+            </section>
 
-            <!-- Items Container -->
-            <div style="margin: 16px 0 10px 0;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <label style="font-weight: 700; font-size: 0.9rem;">Supplied Items &amp; Qty</label>
-                <button type="button" class="btn-tool" onclick="suppliersPage.addPurchaseItemRow()" style="font-size: 0.78rem; padding: 4px 10px;">+ Add Item</button>
-              </div>
-              <div id="purchase-items-list" style="display: flex; flex-direction: column; gap: 8px;">
+            <!-- 2. Items -->
+            <section class="pm-section">
+              <div class="pm-section-title"><span class="pm-step">2</span>Items received</div>
+              <div id="purchase-items-list" class="pm-items">
                 <!-- Item rows injected via JS -->
               </div>
-            </div>
-
-            <!-- Auto-update inventory toggle -->
-            <div style="background: rgba(5, 150, 105, 0.08); border: 1px solid rgba(5, 150, 105, 0.2); border-radius: 8px; padding: 10px 12px; margin: 12px 0; display: flex; align-items: center; gap: 10px;">
-              <input type="checkbox" id="purchase-auto-stock" checked style="width: 18px; height: 18px; accent-color: #059669; cursor: pointer;" />
-              <label for="purchase-auto-stock" style="margin: 0; font-size: 0.85rem; font-weight: 600; cursor: pointer; color: var(--text-main);">
-                Automatically add received quantities to Inventory Stock &amp; update cost prices
+              <button type="button" class="pm-add-item" onclick="suppliersPage.addPurchaseItemRow()">+ Add another item</button>
+              <label class="pm-toggle" for="purchase-auto-stock">
+                <input type="checkbox" id="purchase-auto-stock" checked />
+                <span>Add these quantities to inventory stock and update cost prices</span>
               </label>
-            </div>
+            </section>
 
-            <!-- Payment Summary -->
-            <div class="card" style="margin-top: 10px; background: var(--bg-surface, #f9fafb); border: 1px solid var(--border-color, #e5e7eb);">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <span style="font-weight: 600;">Total Purchase Amount:</span>
-                <span id="purchase-total-display" style="font-weight: 800; font-size: 1.15rem; color: var(--text-main);">LKR 0</span>
+            <!-- 3. Payment -->
+            <section class="pm-section">
+              <div class="pm-section-title"><span class="pm-step">3</span>Payment</div>
+              <div class="pm-total-row">
+                <span>Total purchase</span>
+                <strong id="purchase-total-display">LKR 0</strong>
               </div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
-                <div class="input-group" style="margin-bottom: 0;">
-                  <label>Amount Paid Now</label>
-                  <input type="number" id="purchase-paid-amount" class="input-field" placeholder="0.00" step="0.01" oninput="suppliersPage.updatePurchaseBalance()" />
+              <div class="pm-grid-2">
+                <div class="input-group">
+                  <label for="purchase-paid-amount">Paid now (LKR)</label>
+                  <input type="number" id="purchase-paid-amount" class="input-field" placeholder="0.00" min="0" step="0.01" inputmode="decimal" oninput="suppliersPage.updatePurchaseBalance()" />
                 </div>
-                <div class="input-group" style="margin-bottom: 0;">
-                  <label>Payment Method</label>
+                <div class="input-group">
+                  <label for="purchase-payment-method">Method</label>
                   <select id="purchase-payment-method" class="input-field">
                     <option value="cash">Cash</option>
                     <option value="bank">Bank Transfer</option>
@@ -2221,218 +2225,271 @@
                   </select>
                 </div>
               </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px dashed var(--border-color, #ddd);">
-                <span style="font-weight: 700; color: #dc2626;">Remaining Due (We Owe):</span>
-                <span id="purchase-due-display" style="font-weight: 800; font-size: 1.15rem; color: #dc2626;">LKR 0</span>
+              <div class="pm-due-row" id="purchase-due-row">
+                <span>Balance we owe</span>
+                <strong id="purchase-due-display">LKR 0</strong>
               </div>
-            </div>
-
-            <div class="input-group" style="margin-top: 10px;">
-              <label>Notes / Remarks (Optional)</label>
-              <input type="text" id="purchase-notes" class="input-field" placeholder="e.g. Delivered by lorry, warranty terms..." />
-            </div>
+              <div class="input-group pm-notes">
+                <label for="purchase-notes">Notes <span class="pm-optional">(optional)</span></label>
+                <input type="text" id="purchase-notes" class="input-field" placeholder="e.g. Delivered by lorry, warranty terms..." />
+              </div>
+            </section>
           </div>
 
-          <div style="display: flex; gap: 10px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-color, #eee);">
-            <button type="button" class="btn-primary" style="flex: 1;" onclick="suppliersPage.savePurchase()">Save &amp; Record Stock-In</button>
-            <button type="button" class="btn-tool" onclick="app.closeModal('purchase-modal')" style="flex: 0.6;">Cancel</button>
+          <div class="modal-actions pm-footer">
+            <button type="button" class="btn-tool" onclick="app.closeModal('purchase-modal')">Cancel</button>
+            <button type="button" class="btn-primary" id="purchase-modal-save" onclick="suppliersPage.savePurchase()">Save Stock-In</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Purchase Details (read-only) Modal -->
+      <div id="purchase-view-modal" class="modal-overlay">
+        <div class="modal-content pm-modal">
+          <div class="modal-handle"></div>
+          <div class="pm-header">
+            <div>
+              <h2 class="pm-title" id="pv-title">Purchase</h2>
+              <p class="pm-subtitle" id="pv-subtitle">-</p>
+            </div>
+            <button type="button" class="pm-close" onclick="app.closeModal('purchase-view-modal')" aria-label="Close">&times;</button>
+          </div>
+          <div class="pm-body">
+            <section class="pm-section">
+              <div class="pm-section-title">Items received</div>
+              <div id="pv-items" class="pv-items"></div>
+              <div class="pm-total-row pv-total-row">
+                <span>Total purchase</span>
+                <strong id="pv-total">LKR 0</strong>
+              </div>
+            </section>
+            <section class="pm-section">
+              <div class="pm-section-title">Payment</div>
+              <div class="pv-line"><span>Paid on this bill</span><strong id="pv-paid">LKR 0</strong></div>
+              <div class="pv-line"><span>Method</span><strong id="pv-method">-</strong></div>
+              <div class="pv-line" id="pv-later-wrap" style="display: none;"><span>Covered by later payments</span><strong id="pv-later">LKR 0</strong></div>
+              <div class="pm-due-row" id="pv-due-row">
+                <span>Still due on this bill</span>
+                <strong id="pv-due">LKR 0</strong>
+              </div>
+              <div class="pv-line"><span>Added to inventory</span><strong id="pv-stock">-</strong></div>
+              <div class="pv-notes" id="pv-notes-wrap">
+                <span>Notes</span>
+                <p id="pv-notes"></p>
+              </div>
+            </section>
+          </div>
+          <div class="modal-actions pm-footer">
+            <button type="button" class="btn-tool" onclick="app.closeModal('purchase-view-modal')">Close</button>
+            <button type="button" class="btn-primary" id="pv-edit-btn">Edit Purchase</button>
           </div>
         </div>
       </div>
 
       <!-- Record Payment to Supplier Modal -->
       <div id="supplier-payment-modal" class="modal-overlay">
-        <div class="modal-content" style="max-width: 520px;">
+        <div class="modal-content pm-modal">
           <div class="modal-handle"></div>
-          <h2 style="margin-bottom: 14px; text-align: center">Pay Supplier Due</h2>
-          <input type="hidden" id="supp-pay-supplier-id" />
-          
-          <div style="background: var(--bg-surface, #f9fafb); padding: 12px; border-radius: 8px; margin-bottom: 14px; border: 1px solid var(--border-color, #eee);">
-            <div id="supp-pay-supplier-name" style="font-weight: 700; font-size: 1.05rem;">Supplier</div>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px;">
-              <span style="font-size: 0.85rem; color: var(--text-muted);">Current Outstanding Due:</span>
-              <span id="supp-pay-due-badge" class="collection-badge" style="font-size: 0.9rem;">LKR 0</span>
-            </div>
-            <div id="supp-pay-bank-hint" style="margin-top: 8px; font-size: 0.8rem; color: #0369a1; background: #e0f2fe; padding: 6px 10px; border-radius: 6px; display: none;"></div>
-          </div>
-
-          <div class="input-group">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <label>Amount to Pay (LKR) *</label>
-              <button type="button" onclick="suppliersPage.fillFullSupplierDue()" style="background: none; border: none; color: var(--accent-color, #059669); font-size: 0.78rem; font-weight: 700; cursor: pointer; padding: 0;">Pay Full Due</button>
-            </div>
-            <input type="number" id="supp-pay-amount" class="input-field" placeholder="0.00" step="0.01" required />
-          </div>
-
-          <div class="input-group">
-            <label>Payment Method</label>
-            <select id="supp-pay-method" class="input-field" onchange="suppliersPage.toggleChequeFields()">
-              <option value="cash">Cash</option>
-              <option value="bank">Bank Transfer</option>
-              <option value="cheque">Cheque</option>
-            </select>
-          </div>
-
-          <!-- Cheque Fields -->
-          <div id="supp-pay-cheque-group" style="display: none; background: rgba(0,0,0,0.02); padding: 10px; border-radius: 8px; margin-bottom: 12px; border: 1px solid var(--border-color, #eee);">
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
-              <div>
-                <label style="font-size: 0.8rem;">Cheque #</label>
-                <input type="text" id="supp-pay-cheque-no" class="input-field" placeholder="Cheque No" />
-              </div>
-              <div>
-                <label style="font-size: 0.8rem;">Cheque Date</label>
-                <input type="date" id="supp-pay-cheque-date" class="input-field" />
-              </div>
-            </div>
+          <div class="pm-header">
             <div>
-              <label style="font-size: 0.8rem;">Bank Name</label>
-              <input type="text" id="supp-pay-cheque-bank" class="input-field" placeholder="e.g. Commercial, Sampath" />
+              <h2 class="pm-title" id="supp-pay-title">Pay Supplier</h2>
+              <p class="pm-subtitle" id="supp-pay-supplier-name">Supplier</p>
             </div>
+            <button type="button" class="pm-close" onclick="app.closeModal('supplier-payment-modal')" aria-label="Close">&times;</button>
+          </div>
+          <input type="hidden" id="supp-pay-supplier-id" />
+
+          <div class="pm-body">
+            <div class="pm-due-row" id="supp-pay-due-row">
+              <span id="supp-pay-due-label">Balance we owe</span>
+              <strong id="supp-pay-due-badge">LKR 0</strong>
+            </div>
+            <div id="supp-pay-bank-hint" class="pay-bank-hint" style="display: none;"></div>
+
+            <section class="pm-section">
+              <div class="input-group">
+                <div class="pay-amount-label">
+                  <label for="supp-pay-amount">Amount (LKR) *</label>
+                  <button type="button" class="pay-full-btn" onclick="suppliersPage.fillFullSupplierDue()">Pay full due</button>
+                </div>
+                <input type="number" id="supp-pay-amount" class="input-field" placeholder="0.00" min="0.01" step="0.01" inputmode="decimal" required />
+              </div>
+              <div class="pm-grid-2">
+                <div class="input-group">
+                  <label for="supp-pay-method">Method</label>
+                  <select id="supp-pay-method" class="input-field" onchange="suppliersPage.toggleChequeFields()">
+                    <option value="cash">Cash</option>
+                    <option value="bank">Bank Transfer</option>
+                    <option value="cheque">Cheque</option>
+                  </select>
+                </div>
+                <div class="input-group">
+                  <label for="supp-pay-date">Date</label>
+                  <input type="date" id="supp-pay-date" class="input-field" />
+                </div>
+              </div>
+
+              <!-- Cheque Fields -->
+              <div id="supp-pay-cheque-group" class="pay-cheque-group" style="display: none;">
+                <div class="pm-grid-2">
+                  <div class="input-group">
+                    <label for="supp-pay-cheque-no">Cheque #</label>
+                    <input type="text" id="supp-pay-cheque-no" class="input-field" placeholder="Cheque No" />
+                  </div>
+                  <div class="input-group">
+                    <label for="supp-pay-cheque-date">Cheque date</label>
+                    <input type="date" id="supp-pay-cheque-date" class="input-field" />
+                  </div>
+                </div>
+                <div class="input-group">
+                  <label for="supp-pay-cheque-bank">Bank name</label>
+                  <input type="text" id="supp-pay-cheque-bank" class="input-field" placeholder="e.g. Commercial, Sampath" />
+                </div>
+              </div>
+
+              <div class="input-group pm-notes">
+                <label for="supp-pay-reference">Reference / note <span class="pm-optional">(optional)</span></label>
+                <input type="text" id="supp-pay-reference" class="input-field" placeholder="e.g. Transfer receipt #, cheque ref..." />
+              </div>
+            </section>
           </div>
 
-          <div class="input-group">
-            <label>Date</label>
-            <input type="date" id="supp-pay-date" class="input-field" />
+          <div class="modal-actions pm-footer">
+            <button type="button" class="btn-tool" onclick="app.closeModal('supplier-payment-modal')">Cancel</button>
+            <button type="button" class="btn-primary" id="supp-pay-save" onclick="suppliersPage.savePayment()">Record Payment</button>
           </div>
+        </div>
+      </div>
 
-          <div class="input-group">
-            <label>Reference / Note</label>
-            <input type="text" id="supp-pay-reference" class="input-field" placeholder="e.g. Transfer receipt #, cheque ref..." />
+      <!-- Supplier Payment Details (read-only) Modal -->
+      <div id="payment-view-modal" class="modal-overlay">
+        <div class="modal-content pm-modal">
+          <div class="modal-handle"></div>
+          <div class="pm-header">
+            <div>
+              <h2 class="pm-title">Payment details</h2>
+              <p class="pm-subtitle" id="payv-subtitle">-</p>
+            </div>
+            <button type="button" class="pm-close" onclick="app.closeModal('payment-view-modal')" aria-label="Close">&times;</button>
           </div>
-
-          <div style="display: flex; gap: 10px; margin-top: 20px;">
-            <button type="button" class="btn-primary" style="flex: 1;" onclick="suppliersPage.savePayment()">Record Payment</button>
-            <button type="button" class="btn-tool" onclick="app.closeModal('supplier-payment-modal')" style="flex: 0.8;">Cancel</button>
+          <div class="pm-body">
+            <div class="pay-view-amount">
+              <span>Amount paid</span>
+              <strong id="payv-amount">LKR 0</strong>
+            </div>
+            <section class="pm-section">
+              <div class="pv-line"><span>Date</span><strong id="payv-date">-</strong></div>
+              <div class="pv-line"><span>Method</span><strong id="payv-method">-</strong></div>
+              <div id="payv-cheque-wrap">
+                <div class="pv-line"><span>Cheque #</span><strong id="payv-cheque-no">-</strong></div>
+                <div class="pv-line"><span>Cheque date</span><strong id="payv-cheque-date">-</strong></div>
+                <div class="pv-line"><span>Bank</span><strong id="payv-cheque-bank">-</strong></div>
+              </div>
+              <div class="pv-line" id="payv-balance-wrap"><span>Balance after payment</span><strong id="payv-balance">-</strong></div>
+              <div class="pv-notes" id="payv-ref-wrap">
+                <span>Reference / note</span>
+                <p id="payv-ref"></p>
+              </div>
+            </section>
+          </div>
+          <div class="modal-actions pm-footer">
+            <button type="button" class="btn-tool" onclick="app.closeModal('payment-view-modal')">Close</button>
+            <button type="button" class="btn-primary" id="payv-edit-btn">Edit Payment</button>
           </div>
         </div>
       </div>
 
       <!-- Supplier Profile & Ledger Modal -->
       <div id="supplier-profile-modal" class="modal-overlay">
-        <div class="modal-content customer-profile-modal-content" style="max-width: 820px; width: 95%;">
-          <div class="profile-header">
-            <div class="profile-avatar-wrap">
-              <div id="supp-profile-avatar" class="profile-avatar" style="background: linear-gradient(135deg, #0284c7, #0369a1);">SP</div>
-              <div class="profile-title-block">
-                <div class="profile-badge-row">
-                  <span class="profile-kicker">Supplier Profile &amp; Ledger</span>
-                  <span id="supp-profile-status-badge" class="profile-status-badge">Active</span>
-                </div>
-                <h2 id="supp-profile-name" class="profile-customer-name">-</h2>
-                <div class="profile-meta-row">
-                  <span id="supp-profile-phone" class="profile-meta-item">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-                    <span id="supp-profile-phone-text">-</span>
-                  </span>
-                  <span id="supp-profile-address" class="profile-meta-item">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    <span id="supp-profile-address-text">-</span>
-                  </span>
-                </div>
-              </div>
+        <div class="modal-content sp-modal">
+          <div class="modal-handle"></div>
+
+          <!-- Header -->
+          <div class="sp-header">
+            <div id="supp-profile-avatar" class="sp-avatar">SP</div>
+            <div class="sp-head-text">
+              <span class="sp-kicker">Supplier</span>
+              <h2 id="supp-profile-name" class="sp-name">-</h2>
+              <span id="supp-profile-status-badge" class="sp-badge">Active</span>
             </div>
-            <div class="profile-header-actions">
-              <button type="button" id="supp-profile-btn-edit" class="btn-profile-tool" title="Edit Supplier Details" onclick="suppliersPage.editCurrentProfileSupplier()">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                <span>Edit</span>
+            <div class="sp-head-actions">
+              <button type="button" id="supp-profile-btn-edit" class="sp-icon-btn" title="Edit supplier details" aria-label="Edit supplier" onclick="suppliersPage.editCurrentProfileSupplier()">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
               </button>
-              <button type="button" class="btn-profile-close" onclick="app.closeModal('supplier-profile-modal')" title="Close profile">&times;</button>
+              <button type="button" class="sp-icon-btn" title="Close" aria-label="Close" onclick="app.closeModal('supplier-profile-modal')">&times;</button>
             </div>
           </div>
 
-          <div class="profile-scroll-body">
-            <!-- Financial Snapshot Metrics -->
-            <div class="profile-stats-grid">
-              <div class="profile-stat-card profile-stat-paid">
-                <span class="stat-label">Total Paid to Date</span>
-                <span id="supp-stat-paid-amount" class="stat-value">LKR 0</span>
-                <span id="supp-stat-paid-count" class="stat-sub">0 payments made</span>
-              </div>
-              <div id="supp-due-card" class="profile-stat-card profile-stat-due">
-                <span class="stat-label">Total Outstanding Owed</span>
-                <span id="supp-stat-due-amount" class="stat-value">LKR 0</span>
-                <span id="supp-stat-due-status" class="stat-sub">No pending balance</span>
-              </div>
-              <div class="profile-stat-card">
-                <span class="stat-label">Opening Due</span>
-                <span id="supp-stat-opening-amount" class="stat-value">LKR 0</span>
-                <span class="stat-sub">Initial balance</span>
-              </div>
-              <div class="profile-stat-card">
-                <span class="stat-label">Total Purchases</span>
-                <span id="supp-stat-purchases-count" class="stat-value">0</span>
-                <span id="supp-stat-purchases-total" class="stat-sub">Total: LKR 0</span>
-              </div>
+          <div class="sp-body">
+            <!-- Contact details -->
+            <div class="sp-contact">
+              <a id="supp-profile-phone" class="sp-contact-item sp-contact-phone" href="#">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                <span id="supp-profile-phone-text">-</span>
+              </a>
+              <span id="supp-profile-address" class="sp-contact-item">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                <span id="supp-profile-address-text">-</span>
+              </span>
             </div>
 
-            <!-- Quick Action Bar -->
-            <div style="display: flex; gap: 8px; margin: 12px 0;">
-              <button type="button" id="supp-profile-btn-pay" class="btn-profile-action" style="flex: 1;" onclick="suppliersPage.payCurrentProfileSupplier()">
-                💳 Pay Outstanding Due
-              </button>
-              <button type="button" class="btn-tool" style="padding: 10px 14px; font-weight: 700; border-radius: 8px;" onclick="suppliersPage.newPurchaseForCurrentProfile()">
-                📦 Record Inward Stock
-              </button>
-            </div>
-
-            <!-- Section Switcher -->
-            <div class="profile-section-switch" style="display: flex; gap: 8px; margin: 14px 0 10px 0;">
-              <button type="button" id="btn-supp-view-purchases" class="profile-switch-btn active" style="flex: 1; padding: 7px 12px; font-size: 0.8rem; font-weight: 700; border-radius: 8px; border: 1px solid var(--border-color, rgba(0,0,0,0.12)); background: var(--bg-card, #fff); color: var(--text-main); cursor: pointer;" onclick="suppliersPage.switchProfileView('purchases')">
-                Purchases &amp; Supply Bills (<span id="supp-tab-count-purchases">0</span>)
-              </button>
-              <button type="button" id="btn-supp-view-payments" class="profile-switch-btn" style="flex: 1; padding: 7px 12px; font-size: 0.8rem; font-weight: 700; border-radius: 8px; border: 1px solid var(--border-color, rgba(0,0,0,0.12)); background: transparent; color: var(--text-muted); cursor: pointer;" onclick="suppliersPage.switchProfileView('payments')">
-                Payments Made (<span id="supp-tab-count-payments">0</span>)
-              </button>
-            </div>
-
-            <!-- Purchases Section -->
-            <div id="supp-purchases-section" class="profile-history-section">
-              <div class="profile-table-container">
-                <table class="profile-payments-table">
-                  <thead>
-                    <tr>
-                      <th>Invoice # &amp; Date</th>
-                      <th>Items Supplied</th>
-                      <th>Total Value</th>
-                      <th style="text-align: right;">Status / Due</th>
-                      <th style="text-align: center; width: 44px;">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody id="supp-purchases-tbody">
-                    <!-- Injected via JS -->
-                  </tbody>
-                </table>
-                <div id="supp-purchases-empty" class="profile-empty-state hidden">
-                  <div class="profile-empty-icon">&#128230;</div>
-                  <div class="profile-empty-text">No purchases recorded yet</div>
-                  <div class="profile-empty-sub">Inward stock shipments from this supplier will appear here.</div>
+            <!-- Balance summary -->
+            <div id="supp-due-card" class="sp-balance">
+              <div class="sp-balance-label">Balance we owe</div>
+              <div id="supp-stat-due-amount" class="sp-balance-amount">LKR 0</div>
+              <div id="supp-stat-due-status" class="sp-balance-sub">No balance owed</div>
+              <div class="sp-balance-stats">
+                <div class="sp-mini-stat">
+                  <span class="sp-mini-label">Purchases</span>
+                  <strong id="supp-stat-purchases-total">LKR 0</strong>
+                  <span id="supp-stat-purchases-count" class="sp-mini-sub">0 bills</span>
+                </div>
+                <div class="sp-mini-stat">
+                  <span class="sp-mini-label">Paid</span>
+                  <strong id="supp-stat-paid-amount">LKR 0</strong>
+                  <span id="supp-stat-paid-count" class="sp-mini-sub">0 payments</span>
+                </div>
+                <div class="sp-mini-stat">
+                  <span class="sp-mini-label">Opening due</span>
+                  <strong id="supp-stat-opening-amount">LKR 0</strong>
+                  <span class="sp-mini-sub">Before app</span>
                 </div>
               </div>
             </div>
 
-            <!-- Payments Section -->
-            <div id="supp-payments-section" class="profile-history-section hidden">
-              <div class="profile-table-container">
-                <table class="profile-payments-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Reference / Details</th>
-                      <th>Method</th>
-                      <th style="text-align: right;">Amount Paid</th>
-                      <th style="text-align: center; width: 44px;">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody id="supp-payments-tbody">
-                    <!-- Injected via JS -->
-                  </tbody>
-                </table>
-                <div id="supp-payments-empty" class="profile-empty-state hidden">
-                  <div class="profile-empty-icon">&#128179;</div>
-                  <div class="profile-empty-text">No payment records found</div>
-                  <div class="profile-empty-sub">Payments recorded for this supplier will appear here.</div>
-                </div>
+            <!-- Actions -->
+            <div class="modal-actions sp-actions">
+              <button type="button" id="supp-profile-btn-pay" class="btn-primary" onclick="suppliersPage.payCurrentProfileSupplier()">Pay Supplier</button>
+              <button type="button" id="supp-profile-btn-stock" class="btn-tool" onclick="suppliersPage.newPurchaseForCurrentProfile()">Record Stock-In</button>
+            </div>
+
+            <!-- Tabs -->
+            <div class="sp-tabs" role="tablist">
+              <button type="button" id="btn-supp-view-purchases" class="sp-tab active" role="tab" onclick="suppliersPage.switchProfileView('purchases')">
+                Purchases <span class="sp-tab-count" id="supp-tab-count-purchases">0</span>
+              </button>
+              <button type="button" id="btn-supp-view-payments" class="sp-tab" role="tab" onclick="suppliersPage.switchProfileView('payments')">
+                Payments <span class="sp-tab-count" id="supp-tab-count-payments">0</span>
+              </button>
+            </div>
+
+            <!-- Purchases list -->
+            <div id="supp-purchases-section" class="sp-list-section">
+              <div id="supp-purchases-tbody" class="sp-list"></div>
+              <div id="supp-purchases-empty" class="sp-empty hidden">
+                <div class="sp-empty-icon">&#128230;</div>
+                <div class="sp-empty-title">No purchases yet</div>
+                <div class="sp-empty-sub">Stock you receive from this supplier will show here.</div>
+              </div>
+            </div>
+
+            <!-- Payments list -->
+            <div id="supp-payments-section" class="sp-list-section hidden">
+              <div id="supp-payments-tbody" class="sp-list"></div>
+              <div id="supp-payments-empty" class="sp-empty hidden">
+                <div class="sp-empty-icon">&#128179;</div>
+                <div class="sp-empty-title">No payments yet</div>
+                <div class="sp-empty-sub">Payments you make to this supplier will show here.</div>
               </div>
             </div>
           </div>
@@ -2464,28 +2521,28 @@
       </div>
     </div>
 
-    <script src="vendor/leaflet/leaflet.js?v=124"></script>
-    <script src="js/deploy-config.js?v=124"></script>
-    <script src="js/supabase-config.js?v=124"></script>
-    <script src="js/db.js?v=124"></script>
-    <script src="js/auth.js?v=124"></script>
-    <script src="js/billing.js?v=124"></script>
-    <script src="js/history.js?v=124"></script>
-    <script src="js/customers.js?v=124"></script>
-    <script src="js/suppliers.js?v=132"></script>
-    <script src="js/collection.js?v=124"></script>
-    <script src="js/expenses.js?v=124"></script>
-    <script src="js/pdf.js?v=124"></script>
-    <script src="js/reports.js?v=124"></script>
-    <script src="js/inventory.js?v=124"></script>
-    <script src="js/share.js?v=124"></script>
-    <script src="js/clear-inputs.js?v=124"></script>
-    <script src="js/app.js?v=124"></script>
+    <script src="vendor/leaflet/leaflet.js?v=146"></script>
+    <script src="js/deploy-config.js?v=146"></script>
+    <script src="js/supabase-config.js?v=146"></script>
+    <script src="js/db.js?v=154"></script>
+    <script src="js/auth.js?v=146"></script>
+    <script src="js/billing.js?v=146"></script>
+    <script src="js/history.js?v=146"></script>
+    <script src="js/customers.js?v=146"></script>
+    <script src="js/suppliers.js?v=154"></script>
+    <script src="js/collection.js?v=146"></script>
+    <script src="js/expenses.js?v=146"></script>
+    <script src="js/pdf.js?v=146"></script>
+    <script src="js/reports.js?v=156"></script>
+    <script src="js/inventory.js?v=146"></script>
+    <script src="js/share.js?v=146"></script>
+    <script src="js/clear-inputs.js?v=147"></script>
+    <script src="js/app.js?v=146"></script>
     <script>
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => {
           navigator.serviceWorker
-            .register("./sw.js?v=157")
+            .register("./sw.js?v=169")
             .then((reg) => {
               console.log("SW registered:", reg.scope);
             })

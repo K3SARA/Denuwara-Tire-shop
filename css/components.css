@@ -145,21 +145,23 @@
   position: relative;
   width: 100%;
 }
-.clearable-input {
-  padding-right: 40px;
+/* The clear (×) button only shows while a field is being edited; the space it
+   needs is reserved only then (!important beats inline/size-specific padding). */
+.clearable-wrap > .clearable-input.has-clear {
+  padding-right: 38px !important;
 }
 .clear-input-btn {
   position: absolute;
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  background: #f3f4f6;
-  color: #6b7280;
-  font-size: 0.8rem;
+  border: none;
+  background: rgba(0, 0, 0, 0.08);
+  color: #4b5563;
+  font-size: 1rem;
   line-height: 1;
   display: none;
   align-items: center;

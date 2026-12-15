@@ -1516,6 +1516,99 @@ class Database {
     });
   }
 
+  /**
+   * Supplier balance (what we owe) worked out from the records themselves:
+   * opening due + all purchase totals - money paid on bills - separate payments.
+   * Negative means we have paid in advance. The same formula is used on screen.
+   */
+  computeSupplierBalanceFromRecords(supplier, purchases, payments) {
+    const id = Number(supplier && supplier.id);
+    let balance = Money.round((supplier && supplier.openingBalance) || 0);
+    (purchases || []).forEach((p) => {
+      if (Number(p.supplierId) !== id) return;
+      balance = Money.add(balance, p.totalAmount || 0);
+      balance = Money.subtract(balance, p.paidAmount || 0);
+    });
+    (payments || []).forEach((pay) => {
+      if (Number(pay.supplierId) !== id) return;
+      balance = Money.subtract(balance, pay.amount || 0);
+    });
+    return balance;
+  }
+
+  /**
+   * Inside an open transaction (with suppliers, supplier_purchases and
+   * supplier_payments stores), re-read the supplier's records and store the
+   * correct running balance. Call it after the transaction's own writes have
+   * been issued so the reads see them. Calls done(balance) when finished.
+   */
+  syncSupplierBalanceInTx(tx, supplierId, now = Date.now(), done = null) {
+    const numericId = Number(supplierId);
+    if (!numericId) return;
+    const suppStore = tx.objectStore('suppliers');
+    const purReq = tx.objectStore('supplier_purchases').getAll();
+    const payReq = tx.objectStore('supplier_payments').getAll();
+    const suppReq = suppStore.get(numericId);
+    let pending = 3;
+    const finish = () => {
+      pending -= 1;
+      if (pending > 0) return;
+      const supplier = suppReq.result;
+      if (!supplier) return;
+      const balance = this.computeSupplierBalanceFromRecords(supplier, purReq.result, payReq.result);
+      if (Money.round(supplier.currentBalance) !== balance || supplier.currentBalance === undefined) {
+        supplier.currentBalance = balance;
+        supplier.updated_at = now;
+        suppStore.put(supplier);
+      }
+      if (done) done(balance);
+    };
+    purReq.onsuccess = finish;
+    payReq.onsuccess = finish;
+    suppReq.onsuccess = finish;
+  }
+
+  /** Validate purchase money values. Returns an error message or ''. */
+  validatePurchaseAmounts(purchaseData) {
+    const items = Array.isArray(purchaseData.items) ? purchaseData.items : [];
+    if (items.some((i) => (Number(i.qty) || 0) < 0 || (Number(i.cost || i.price) || 0) < 0)) {
+      return 'Quantity and cost cannot be negative.';
+    }
+    if ((Number(purchaseData.paidAmount) || 0) < 0) return 'Paid amount cannot be negative.';
+    if ((Number(purchaseData.totalAmount) || 0) < 0) return 'Purchase total cannot be negative.';
+    return '';
+  }
+
+  /** Repair stored balances that drifted from the records. Returns how many were fixed. */
+  async recalculateSupplierBalances() {
+    return new Promise((resolve, reject) => {
+      if (!this.db || !this.db.objectStoreNames.contains('supplier_payments')) {
+        resolve(0);
+        return;
+      }
+      const tx = this.db.transaction(['suppliers', 'supplier_purchases', 'supplier_payments'], 'readwrite');
+      const suppStore = tx.objectStore('suppliers');
+      const suppReq = suppStore.getAll();
+      const purReq = tx.objectStore('supplier_purchases').getAll();
+      const payReq = tx.objectStore('supplier_payments').getAll();
+      let fixed = 0;
+      payReq.onsuccess = () => {
+        const now = Date.now();
+        (suppReq.result || []).forEach((supplier) => {
+          const balance = this.computeSupplierBalanceFromRecords(supplier, purReq.result, payReq.result);
+          if (supplier.currentBalance === undefined || Money.round(supplier.currentBalance) !== balance) {
+            supplier.currentBalance = balance;
+            supplier.updated_at = now;
+            suppStore.put(supplier);
+            fixed += 1;
+          }
+        });
+      };
+      tx.oncomplete = () => resolve(fixed);
+      tx.onerror = () => reject(new Error('Failed to recalculate supplier balances.'));
+    });
+  }
+
   async addSupplier(name, phone = '', address = '', contactPerson = '', bankDetails = '', openingBalance = 0) {
     const normalizedName = String(name || '').trim();
     if (!normalizedName) {
@@ -1551,13 +1644,17 @@ class Database {
     const numericId = Number(id);
     if (!numericId) return { ok: false, error: 'Invalid supplier ID.' };
     return new Promise((resolve) => {
-      const tx = this.db.transaction('suppliers', 'readwrite');
+      const tx = this.db.transaction(['suppliers', 'supplier_purchases', 'supplier_payments'], 'readwrite');
       const store = tx.objectStore('suppliers');
       const getReq = store.get(numericId);
       getReq.onsuccess = () => {
         const supplier = getReq.result;
         if (!supplier) {
           resolve({ ok: false, error: 'Supplier not found.' });
+          return;
+        }
+        if (updates.openingBalance !== undefined && Number(updates.openingBalance) < 0) {
+          resolve({ ok: false, error: 'Opening due cannot be negative.' });
           return;
         }
         if (updates.name && String(updates.name).trim()) supplier.name = String(updates.name).trim();
@@ -1568,13 +1665,15 @@ class Database {
         if (updates.openingBalance !== undefined) {
           supplier.openingBalance = Money.clampZero(Money.round(updates.openingBalance || 0));
         }
-        if (updates.currentBalance !== undefined) {
-          supplier.currentBalance = Money.round(updates.currentBalance || 0);
-        }
-        supplier.updated_at = Date.now();
+        // currentBalance is never taken from the caller: it is always worked out from the records.
+        const now = Date.now();
+        supplier.updated_at = now;
         const putReq = store.put(supplier);
-        putReq.onsuccess = () => resolve({ ok: true, supplier });
         putReq.onerror = () => resolve({ ok: false, error: 'Failed to update supplier.' });
+        this.syncSupplierBalanceInTx(tx, numericId, now, (balance) => {
+          supplier.currentBalance = balance;
+        });
+        tx.oncomplete = () => resolve({ ok: true, supplier });
       };
       getReq.onerror = () => resolve({ ok: false, error: 'Failed to find supplier.' });
     });
@@ -1642,8 +1741,10 @@ class Database {
   }
 
   async addPurchase(purchaseData) {
+    const invalid = this.validatePurchaseAmounts(purchaseData || {});
+    if (invalid) return { ok: false, error: invalid };
     return new Promise((resolve, reject) => {
-      const txStores = ['supplier_purchases', 'suppliers', 'products', 'inventory_logs', 'audit_logs'];
+      const txStores = ['supplier_purchases', 'suppliers', 'supplier_payments', 'products', 'inventory_logs', 'audit_logs'];
       const tx = this.db.transaction(txStores, 'readwrite');
       const purStore = tx.objectStore('supplier_purchases');
       const suppStore = tx.objectStore('suppliers');
@@ -1679,18 +1780,9 @@ class Database {
         const purchaseId = addReq.result;
         purchaseRecord.id = purchaseId;
 
-        // 1. Update Supplier balance if due exists
+        // 1. Store the supplier's correct running balance (worked out from records).
         if (purchaseRecord.supplierId) {
-          const suppReq = suppStore.get(purchaseRecord.supplierId);
-          suppReq.onsuccess = () => {
-            const supplier = suppReq.result;
-            if (supplier) {
-              const currentDue = Money.round(supplier.currentBalance !== undefined ? supplier.currentBalance : (supplier.openingBalance || 0));
-              supplier.currentBalance = Money.add(currentDue, balanceAmount);
-              supplier.updated_at = now;
-              suppStore.put(supplier);
-            }
-          };
+          this.syncSupplierBalanceInTx(tx, purchaseRecord.supplierId, now);
         }
 
         // 2. Auto-update product stock & cost price if enabled
@@ -1753,12 +1845,142 @@ class Database {
     });
   }
 
+  /**
+   * Edit an existing supplier purchase. Only the difference between the old
+   * and new bill is applied: supplier balance moves by (new due - old due) and
+   * product stock moves by (new qty - old qty) per product.
+   * The supplier of a purchase cannot be changed here.
+   */
+  async updatePurchase(id, purchaseData) {
+    const numericId = Number(id);
+    const invalid = this.validatePurchaseAmounts(purchaseData || {});
+    if (invalid) return { ok: false, error: invalid };
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(['supplier_purchases', 'suppliers', 'supplier_payments', 'products', 'inventory_logs', 'audit_logs'], 'readwrite');
+      const purStore = tx.objectStore('supplier_purchases');
+      const suppStore = tx.objectStore('suppliers');
+      const prodStore = tx.objectStore('products');
+      const invLogStore = tx.objectStore('inventory_logs');
+      const auditStore = tx.objectStore('audit_logs');
+      const now = Date.now();
+      let result = { ok: false, error: 'Purchase not found.' };
+
+      const getReq = purStore.get(numericId);
+      getReq.onsuccess = () => {
+        const old = getReq.result;
+        if (!old) return;
+
+        const totalAmount = Money.round(purchaseData.totalAmount || 0);
+        const paidAmount = Money.round(purchaseData.paidAmount || 0);
+        const balanceAmount = Money.clampZero(Money.subtract(totalAmount, paidAmount));
+        const autoUpdateStock = purchaseData.autoUpdateStock !== false;
+        const items = Array.isArray(purchaseData.items) ? purchaseData.items : [];
+
+        const updated = {
+          ...old,
+          invoiceNumber: String(purchaseData.invoiceNumber || '').trim() || old.invoiceNumber || `PUR-${now}`,
+          date: purchaseData.date || old.date,
+          items,
+          totalAmount,
+          paidAmount,
+          balanceAmount,
+          paymentMethod: purchaseData.paymentMethod || old.paymentMethod,
+          notes: String(purchaseData.notes || '').trim(),
+          autoUpdateStock,
+          status: balanceAmount > 0 ? 'due' : 'paid',
+          updated_at: now
+        };
+
+        // 2. Stock: net quantity change per product (old stock-in reverted, new applied).
+        const changes = new Map();
+        const track = (list, sign) => {
+          (list || []).forEach((item) => {
+            const name = String(item.name || '').trim();
+            const qty = Number(item.qty) || 0;
+            if (!name || qty <= 0) return;
+            const key = this.normalizeText(name);
+            const entry = changes.get(key) || { name, delta: 0, cost: 0 };
+            entry.delta += sign * qty;
+            if (sign > 0) {
+              entry.name = name;
+              entry.cost = Number(item.cost || item.price) || 0;
+            }
+            changes.set(key, entry);
+          });
+        };
+        if (old.autoUpdateStock) track(old.items, -1);
+        if (autoUpdateStock) track(items, 1);
+
+        if (changes.size) {
+          const prodReq = prodStore.getAll();
+          prodReq.onsuccess = () => {
+            const allProducts = prodReq.result || [];
+            changes.forEach((entry, key) => {
+              const matched = allProducts.find((p) => this.normalizeText(p.name) === key);
+              if (matched) {
+                const prevStock = Number(matched.stock) || 0;
+                const costChanged = entry.cost > 0 && Number(matched.invoicePrice) !== entry.cost;
+                if (entry.delta === 0 && !costChanged) return;
+                matched.stock = Math.max(0, prevStock + entry.delta);
+                if (entry.cost > 0) matched.invoicePrice = entry.cost;
+                matched.updated_at = now;
+                prodStore.put(matched);
+                if (entry.delta !== 0) {
+                  invLogStore.add({
+                    productId: matched.id,
+                    productName: matched.name,
+                    change: matched.stock - prevStock,
+                    previousStock: prevStock,
+                    newStock: matched.stock,
+                    type: 'purchase_stock_edit',
+                    reason: `Edited Supplier Purchase #${updated.invoiceNumber}`,
+                    invoicePrice: entry.cost || undefined,
+                    timestamp: now
+                  });
+                }
+              } else if (entry.delta > 0) {
+                prodStore.add({
+                  name: entry.name,
+                  stock: entry.delta,
+                  billingPrice: entry.cost * 1.2,
+                  invoicePrice: entry.cost,
+                  reorderLevel: 5,
+                  created_at: now,
+                  updated_at: now
+                });
+              }
+            });
+          };
+        }
+
+        purStore.put(updated);
+        // 1. Supplier running balance, worked out again from the records.
+        if (old.supplierId) this.syncSupplierBalanceInTx(tx, old.supplierId, now);
+        auditStore.add({
+          action: 'supplier_purchase_update',
+          entity: 'purchase',
+          entityId: numericId,
+          details: {
+            invoiceNumber: updated.invoiceNumber,
+            supplierName: updated.supplierName,
+            before: { totalAmount: old.totalAmount, paidAmount: old.paidAmount, balanceAmount: old.balanceAmount },
+            after: { totalAmount, paidAmount, balanceAmount }
+          },
+          timestamp: now
+        });
+        result = { ok: true, id: numericId };
+      };
+
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(new Error('Failed to update purchase.'));
+    });
+  }
+
   async deletePurchase(id) {
     const numericId = Number(id);
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(['supplier_purchases', 'suppliers', 'products', 'inventory_logs', 'audit_logs'], 'readwrite');
+      const tx = this.db.transaction(['supplier_purchases', 'suppliers', 'supplier_payments', 'products', 'inventory_logs', 'audit_logs'], 'readwrite');
       const purStore = tx.objectStore('supplier_purchases');
-      const suppStore = tx.objectStore('suppliers');
       const prodStore = tx.objectStore('products');
       const invLogStore = tx.objectStore('inventory_logs');
       const auditStore = tx.objectStore('audit_logs');
@@ -1770,18 +1992,6 @@ class Database {
         if (!purchase) {
           resolve(false);
           return;
-        }
-
-        if (purchase.supplierId && Money.isPositive(purchase.balanceAmount)) {
-          const suppReq = suppStore.get(purchase.supplierId);
-          suppReq.onsuccess = () => {
-            const supplier = suppReq.result;
-            if (supplier) {
-              supplier.currentBalance = Money.clampZero(Money.subtract(supplier.currentBalance || 0, purchase.balanceAmount));
-              supplier.updated_at = now;
-              suppStore.put(supplier);
-            }
-          };
         }
 
         if (purchase.autoUpdateStock && Array.isArray(purchase.items)) {
@@ -1813,6 +2023,7 @@ class Database {
         }
 
         purStore.delete(numericId);
+        if (purchase.supplierId) this.syncSupplierBalanceInTx(tx, purchase.supplierId, now);
         auditStore.add({
           action: 'supplier_purchase_delete',
           entity: 'purchase',
@@ -1855,7 +2066,7 @@ class Database {
     }
 
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(['suppliers', 'supplier_payments', 'audit_logs'], 'readwrite');
+      const tx = this.db.transaction(['suppliers', 'supplier_purchases', 'supplier_payments', 'audit_logs'], 'readwrite');
       const suppStore = tx.objectStore('suppliers');
       const payStore = tx.objectStore('supplier_payments');
       const auditStore = tx.objectStore('audit_logs');
@@ -1863,7 +2074,9 @@ class Database {
       const dateStr = date || new Date().toISOString().slice(0, 10);
 
       const suppReq = suppStore.get(numericId);
-      suppReq.onsuccess = () => {
+      const purReq = tx.objectStore('supplier_purchases').getAll();
+      const allPayReq = payStore.getAll();
+      allPayReq.onsuccess = () => {
         const supplier = suppReq.result;
         if (!supplier) {
           tx.abort();
@@ -1871,7 +2084,8 @@ class Database {
           return;
         }
 
-        const prevBalance = Money.round(supplier.currentBalance !== undefined ? supplier.currentBalance : (supplier.openingBalance || 0));
+        // Balance before this payment, worked out from the records (not the stored figure).
+        const prevBalance = this.computeSupplierBalanceFromRecords(supplier, purReq.result, allPayReq.result);
         const nextBalance = Money.subtract(prevBalance, payAmount);
         supplier.currentBalance = nextBalance;
         supplier.updated_at = now;
@@ -1907,11 +2121,86 @@ class Database {
     });
   }
 
+  async getSupplierPaymentById(id) {
+    return new Promise((resolve) => {
+      if (!this.db || !this.db.objectStoreNames.contains('supplier_payments')) {
+        resolve(null);
+        return;
+      }
+      const store = this.db.transaction('supplier_payments', 'readonly').objectStore('supplier_payments');
+      const req = store.get(Number(id));
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  }
+
+  /**
+   * Edit a supplier payment. The supplier balance moves only by the change in
+   * amount (paying more lowers what we owe; paying less raises it).
+   */
+  async updateSupplierPayment(id, { amount, method = 'cash', chequeDetails = {}, reference = '', date = null }) {
+    const numericId = Number(id);
+    const payAmount = Money.round(amount);
+    if (!numericId || payAmount <= 0) {
+      return { ok: false, error: 'Enter a valid payment amount.' };
+    }
+
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(['suppliers', 'supplier_purchases', 'supplier_payments', 'audit_logs'], 'readwrite');
+      const payStore = tx.objectStore('supplier_payments');
+      const auditStore = tx.objectStore('audit_logs');
+      const now = Date.now();
+      let result = { ok: false, error: 'Payment not found.' };
+
+      const getReq = payStore.get(numericId);
+      getReq.onsuccess = () => {
+        const old = getReq.result;
+        if (!old) return;
+
+        const amountDelta = Money.subtract(payAmount, Money.round(old.amount || 0));
+
+        const updated = { ...old };
+        // Drop old cheque fields; they are re-added below only for cheque payments.
+        delete updated.chequeNo;
+        delete updated.chequeDate;
+        delete updated.bank;
+        Object.assign(updated, {
+          amount: payAmount,
+          method,
+          ...(method === 'cheque' ? chequeDetails : {}),
+          reference: String(reference || '').trim(),
+          date: date || old.date,
+          updated_at: now
+        });
+        if (old.afterBalance !== undefined) {
+          updated.afterBalance = Money.subtract(old.afterBalance, amountDelta);
+        }
+
+        payStore.put(updated);
+        if (old.supplierId) this.syncSupplierBalanceInTx(tx, old.supplierId, now);
+        auditStore.add({
+          action: 'supplier_payment_update',
+          entity: 'supplier_payment',
+          entityId: numericId,
+          details: {
+            supplierName: old.supplierName,
+            before: { amount: old.amount, method: old.method, date: old.date },
+            after: { amount: payAmount, method, date: updated.date }
+          },
+          timestamp: now
+        });
+        result = { ok: true, id: numericId };
+      };
+
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(new Error('Failed to update payment.'));
+    });
+  }
+
   async deleteSupplierPayment(id) {
     const numericId = Number(id);
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(['suppliers', 'supplier_payments', 'audit_logs'], 'readwrite');
-      const suppStore = tx.objectStore('suppliers');
+      const tx = this.db.transaction(['suppliers', 'supplier_purchases', 'supplier_payments', 'audit_logs'], 'readwrite');
       const payStore = tx.objectStore('supplier_payments');
       const auditStore = tx.objectStore('audit_logs');
       const now = Date.now();
@@ -1924,19 +2213,8 @@ class Database {
           return;
         }
 
-        if (payment.supplierId && Money.isPositive(payment.amount)) {
-          const suppReq = suppStore.get(payment.supplierId);
-          suppReq.onsuccess = () => {
-            const supplier = suppReq.result;
-            if (supplier) {
-              supplier.currentBalance = Money.add(supplier.currentBalance || 0, payment.amount);
-              supplier.updated_at = now;
-              suppStore.put(supplier);
-            }
-          };
-        }
-
         payStore.delete(numericId);
+        if (payment.supplierId) this.syncSupplierBalanceInTx(tx, payment.supplierId, now);
         auditStore.add({
           action: 'supplier_payment_delete',
           entity: 'supplier_payment',
@@ -2534,10 +2812,14 @@ const REMOTE_DB_METHODS = [
   'getPurchases',
   'getPurchaseById',
   'addPurchase',
+  'updatePurchase',
   'deletePurchase',
   'getSupplierPayments',
   'addSupplierPayment',
-  'deleteSupplierPayment'
+  'getSupplierPaymentById',
+  'updateSupplierPayment',
+  'deleteSupplierPayment',
+  'recalculateSupplierBalances'
 ];
 
 class SyncCapableDatabase extends Database {
