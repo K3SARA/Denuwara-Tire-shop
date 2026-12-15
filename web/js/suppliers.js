@@ -1128,12 +1128,13 @@ class SuppliersPage {
     const itemsEl = document.getElementById('pv-items');
     if (itemsEl) {
       const items = p.items || [];
-      itemsEl.innerHTML = items.length ? items.map((i) => {
+      itemsEl.innerHTML = items.length ? items.map((i, index) => {
         const qty = Number(i.qty) || 0;
         const cost = Number(i.cost || i.price) || 0;
         const line = i.total !== undefined ? i.total : Money.multiply(cost, qty);
         return `
           <div class="pv-item">
+            <span class="pv-item-no">${index + 1}</span>
             <div class="pv-item-main">
               <strong>${this.escapeHtml(i.name || '-')}</strong>
               <span>${qty} \u00d7 LKR ${this.formatAmount(cost)}</span>
@@ -1143,6 +1144,11 @@ class SuppliersPage {
         `;
       }).join('') : '<div class="pv-empty">No items on this bill.</div>';
     }
+    const totalQty = (p.items || []).reduce((sum, i) => Money.add(sum, Number(i.qty) || 0), 0);
+    const itemCount = (p.items || []).length;
+    set('pv-items-count', itemCount
+      ? `${itemCount} item${itemCount === 1 ? '' : 's'} \u2022 ${this.formatAmount(totalQty)} qty`
+      : '');
 
     // Work out what is really left on this bill after later supplier payments.
     let remaining = Money.clampZero(p.balanceAmount);

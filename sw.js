@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cashew-billing-v169';
+const CACHE_NAME = 'cashew-billing-v170';
 const ASSETS = [
   './',
   './index.html',
@@ -8,7 +8,7 @@ const ASSETS = [
   './css/variables.css?v=146',
   './css/base.css?v=146',
   './css/components.css?v=147',
-  './css/pages.css?v=156',
+  './css/pages.css?v=157',
   './fonts/SamsungOne-400.woff2',
   './fonts/SamsungOne-700.woff2',
   './vendor/leaflet/leaflet.css?v=146',
@@ -26,7 +26,7 @@ const ASSETS = [
   './js/billing.js?v=146',
   './js/history.js?v=146',
   './js/customers.js?v=146',
-  './js/suppliers.js?v=154',
+  './js/suppliers.js?v=157',
   './js/collection.js?v=146',
   './js/expenses.js?v=146',
   './js/pdf.js?v=146',

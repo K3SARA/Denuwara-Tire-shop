@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="css/variables.css?v=146" />
     <link rel="stylesheet" href="css/base.css?v=146" />
     <link rel="stylesheet" href="css/components.css?v=147" />
-    <link rel="stylesheet" href="css/pages.css?v=156" />
+    <link rel="stylesheet" href="css/pages.css?v=157" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=146" />
   </head>
   <body>
@@ -2256,7 +2256,7 @@
           </div>
           <div class="pm-body">
             <section class="pm-section">
-              <div class="pm-section-title">Items received</div>
+              <div class="pm-section-title pv-items-title">Items received <span id="pv-items-count" class="pv-items-count"></span></div>
               <div id="pv-items" class="pv-items"></div>
               <div class="pm-total-row pv-total-row">
                 <span>Total purchase</span>
@@ -2529,7 +2529,7 @@
     <script src="js/billing.js?v=146"></script>
     <script src="js/history.js?v=146"></script>
     <script src="js/customers.js?v=146"></script>
-    <script src="js/suppliers.js?v=154"></script>
+    <script src="js/suppliers.js?v=157"></script>
     <script src="js/collection.js?v=146"></script>
     <script src="js/expenses.js?v=146"></script>
     <script src="js/pdf.js?v=146"></script>
@@ -2542,7 +2542,7 @@
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => {
           navigator.serviceWorker
-            .register("./sw.js?v=169")
+            .register("./sw.js?v=170")
             .then((reg) => {
               console.log("SW registered:", reg.scope);
             })
