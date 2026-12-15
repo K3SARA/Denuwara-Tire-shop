@@ -184,6 +184,7 @@ class Billing {
   }
 
   setChequeImage(base64) {
+    window.drafts?.touch('billing');
     this.currentChequeImage = base64 || '';
     const previewContainer = document.getElementById('cheque-image-preview-container');
     const previewImg = document.getElementById('cheque-image-preview');
@@ -205,6 +206,7 @@ class Billing {
   }
 
   setBankReceiptImage(base64) {
+    window.drafts?.touch('billing');
     this.currentBankReceipt = base64 || '';
     const previewContainer = document.getElementById('bank-receipt-preview-container');
     const previewImg = document.getElementById('bank-receipt-preview');
@@ -1988,6 +1990,8 @@ class Billing {
   }
 
   resetForm() {
+    // A saved or cancelled bill must not come back as a draft.
+    window.drafts?.clear('billing');
     this.items = [];
     document.getElementById('customer-name').value = '';
     document.getElementById('customer-phone').value = '';
@@ -2016,6 +2020,7 @@ class Billing {
     this.updatePaymentSummary();
     this.currentStep = 1;
     this.renderCurrentStep();
+    window.drafts?.clear('billing');
   }
 
   async generateBill() {

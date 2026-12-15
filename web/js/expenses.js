@@ -178,6 +178,7 @@ class ExpensesPage {
     if (addBtn) addBtn.textContent = 'Add Expense';
     document.getElementById('btn-cancel-expense-edit')?.classList.add('hidden');
     this.setDefaultDate();
+    window.drafts?.clear('expense');
   }
 
   clearDateFilter() {

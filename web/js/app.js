@@ -330,7 +330,7 @@ class App {
     };
     const title = pageNames[pageId] || 'Page';
 
-    return await this.withLoading(async () => {
+    const result = await this.withLoading(async () => {
       document.querySelectorAll('.page').forEach(page => {
         page.classList.remove('active');
       });
@@ -385,6 +385,11 @@ class App {
         }
       }
     }, `Loading ${title}...`, 'Rendering data');
+    // After the first page past login, bring back any unsaved work from before a reload.
+    if (pageId !== 'login' && window.drafts && !window.drafts.restored) {
+      setTimeout(() => window.drafts.restoreAll(), 0);
+    }
+    return result;
   }
 
   bindBackupButtons() {
@@ -594,10 +599,13 @@ class App {
 
   openModal(modalId) {
     document.getElementById(modalId).classList.add('active');
+    window.drafts?.onModalOpened(modalId);
   }
 
   closeModal(modalId) {
     document.getElementById(modalId).classList.remove('active');
+    // Closed by Save or Cancel: its unsaved draft is no longer needed.
+    window.drafts?.onModalClosed(modalId);
   }
 
   renderSettings() {
@@ -627,6 +635,9 @@ class App {
     const userField = document.getElementById('settings-user');
     if (userField) userField.value = localStorage.getItem('billing_user') || 'admin';
 
+    // Put back any unsaved shop details (draft) over the saved values.
+    window.drafts?.applySettingsDraft?.();
+
     const backupInfo = document.getElementById('settings-backup-info');
     if (backupInfo) {
       const last = this.getLastBackupTime();
@@ -647,6 +658,7 @@ class App {
     };
 
     localStorage.setItem('denuwara_shop_profile', JSON.stringify(profile));
+    window.drafts?.clear('settings');
     if (window.share && typeof window.share.loadBusinessProfile === 'function') {
       window.share.loadBusinessProfile();
     }
@@ -709,6 +721,12 @@ class App {
       window.auth.logout();
     }
 
+    // Keep unsaved work as drafts; they come back after the next login.
+    if (window.drafts) {
+      window.drafts.flushAll();
+      window.drafts.restored = false;
+    }
+
     document.querySelectorAll('.modal-overlay').forEach(modal => {
       modal.classList.remove('active');
     });
@@ -766,12 +784,16 @@ window.compressImageFile = async (file, maxWidth = 1280, maxHeight = 1280, quali
 document.addEventListener('DOMContentLoaded', () => {
   window.app.init();
   
-  // Close modals when clicking overlay
+  window.drafts?.bind();
+
+  // Close modals when clicking overlay. A form with unsaved changes asks first.
   document.querySelectorAll('.modal-overlay').forEach(modal => {
     modal.addEventListener('click', (e) => {
-      if (e.target === modal) {
-        modal.classList.remove('active');
+      if (e.target !== modal) return;
+      if (window.drafts?.modalHasDraft(modal.id) && !confirm('Close this form and discard your unsaved changes?')) {
+        return;
       }
+      window.app.closeModal(modal.id);
     });
   });
 });
