@@ -314,7 +314,49 @@ class Billing {
   }
 
   renderAllProductStockHints() {
-    this.items.forEach((item) => this.renderProductStockHint(item.id));
+    this.items.forEach((item) => {
+      this.renderProductStockHint(item.id);
+      this.renderItemCostHint(item.id);
+    });
+  }
+
+  /** Shows the selected product's cost per unit and the profit at the current rate. */
+  renderItemCostHint(itemId) {
+    const box = document.getElementById(`item-cost-${itemId}`);
+    const item = this.items.find((i) => i.id === itemId);
+    if (!box || !item) return;
+    const valueEl = box.querySelector('.item-cost-value');
+    const noteEl = box.querySelector('.item-cost-note');
+    const cost = Number(item.costPrice) || 0;
+    const price = Number(item.price) || 0;
+    const known = Boolean(item.productId) || cost > 0;
+
+    box.classList.remove('is-profit', 'is-loss', 'is-warn', 'is-empty');
+    if (!known) {
+      valueEl.textContent = '—';
+      noteEl.textContent = item.name && item.name.trim() ? 'Not in inventory' : 'Select a product';
+      box.classList.add('is-empty');
+      return;
+    }
+    valueEl.textContent = `LKR ${this.formatAmount(cost)}`;
+    if (cost <= 0) {
+      noteEl.textContent = 'No cost price saved';
+      box.classList.add('is-warn');
+      return;
+    }
+    if (price <= 0) {
+      noteEl.textContent = 'Enter a rate';
+      return;
+    }
+    const profit = Money.subtract(price, cost);
+    const pct = Math.round((profit / price) * 100);
+    if (profit < 0) {
+      noteEl.textContent = `Below cost by LKR ${this.formatAmount(Math.abs(profit))}`;
+      box.classList.add('is-loss');
+    } else {
+      noteEl.textContent = `Profit LKR ${this.formatAmount(profit)} / unit (${pct}%)`;
+      box.classList.add('is-profit');
+    }
   }
 
   escapeAttribute(value) {
@@ -1091,6 +1133,13 @@ class Billing {
             <div class="item-field-block">
               <label>Rate (Price/Unit)</label>
               <input type="number" class="input-field" placeholder="0.00" value="${(item.price !== undefined && item.price !== null && item.price !== '' && Number(item.price) !== 0) ? item.price : ''}" step="0.01" oninput="billing.updateItem('${item.id}', 'price', this.value)">
+            </div>
+            <div class="item-field-block">
+              <label>Cost (Price/Unit)</label>
+              <div class="item-cost-box" id="item-cost-${item.id}" aria-live="polite">
+                <span class="item-cost-value">—</span>
+                <span class="item-cost-note">Select a product</span>
+              </div>
             </div>
           </div>
           <div class="item-subtotal-row">

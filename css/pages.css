@@ -2830,7 +2830,7 @@ html[data-theme="dark"] .reports-notes-body {
   }
 
   .item-controls-grid {
-    grid-template-columns: 0.75fr 0.8fr 1fr;
+    grid-template-columns: 0.7fr 0.75fr 1fr 1.1fr;
   }
 
   .summary-card {
@@ -5821,3 +5821,41 @@ html[data-theme="dark"] .home-nav-btn {
   border-color: rgba(255, 255, 255, 0.16);
   color: #f4f7f2;
 }
+
+/* Billing: product cost beside the rate (read-only) */
+.item-cost-box {
+  min-height: 48px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--card-border, #cbd4de);
+  background: rgba(255, 255, 255, 0.45);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+}
+.item-cost-value {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item-cost-note {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+.item-cost-box.is-empty .item-cost-value { color: var(--text-muted); }
+.item-cost-box.is-profit .item-cost-note { color: #0f8a4b; }
+.item-cost-box.is-loss { border-color: rgba(220, 38, 38, 0.55); background: rgba(254, 226, 226, 0.6); }
+.item-cost-box.is-loss .item-cost-note { color: #c81e1e; }
+.item-cost-box.is-warn .item-cost-note { color: #b45309; }
+html[data-theme="dark"] .item-cost-box { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.18); }
+html[data-theme="dark"] .item-cost-box.is-profit .item-cost-note { color: #7fd39d; }
+html[data-theme="dark"] .item-cost-box.is-loss { background: rgba(220, 38, 38, 0.12); }
+html[data-theme="dark"] .item-cost-box.is-loss .item-cost-note { color: #ff8a8a; }
+html[data-theme="dark"] .item-cost-box.is-warn .item-cost-note { color: #fbbf24; }
