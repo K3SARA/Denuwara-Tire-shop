@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="css/variables.css?v=146" />
     <link rel="stylesheet" href="css/base.css?v=146" />
     <link rel="stylesheet" href="css/components.css?v=147" />
-    <link rel="stylesheet" href="css/pages.css?v=158" />
+    <link rel="stylesheet" href="css/pages.css?v=161" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=146" />
   </head>
   <body>
@@ -78,6 +78,127 @@
           >
             Forgot Password / Reset Login
           </button>
+        </div>
+      </div>
+
+      <!-- Home Page (dashboard shown after login) -->
+      <div id="home-page" class="page">
+        <div class="home-scroll">
+          <div class="home-wrap">
+            <header class="home-top">
+              <div class="home-greet">
+                <span class="home-greet-small">Welcome back</span>
+                <h1 id="home-shop-name" class="home-greet-name">Denuwara Tire !</h1>
+              </div>
+              <div class="home-top-actions">
+                <div class="home-pop-anchor">
+                  <button type="button" id="home-bell" class="home-bell" aria-label="Notifications" data-no-loading>
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-1.7 1.7A1 1 0 0 0 4 19.4h16a1 1 0 0 0 .7-1.7z"/></svg>
+                    <span id="home-bell-badge" class="home-bell-badge hidden"></span>
+                  </button>
+                  <div id="home-notif-panel" class="home-pop home-notif-panel hidden"></div>
+                </div>
+                <button type="button" class="home-avatar" onclick="app.navigate('settings')" aria-label="Profile and settings" title="Profile &amp; Settings">
+                  <span class="home-avatar-ring">
+                    <svg class="home-avatar-art" viewBox="0 0 64 64" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="avBg" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0" stop-color="#7fd0ff"/>
+                          <stop offset="0.55" stop-color="#3a9bf0"/>
+                          <stop offset="1" stop-color="#1c63c9"/>
+                        </linearGradient>
+                        <linearGradient id="avFig" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0" stop-color="#ffffff"/>
+                          <stop offset="1" stop-color="#d9ecff"/>
+                        </linearGradient>
+                        <radialGradient id="avShine" cx="0.3" cy="0.2" r="0.7">
+                          <stop offset="0" stop-color="#fff" stop-opacity="0.45"/>
+                          <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+                        </radialGradient>
+                        <clipPath id="avClip"><circle cx="32" cy="32" r="32"/></clipPath>
+                      </defs>
+                      <g clip-path="url(#avClip)">
+                        <rect width="64" height="64" fill="url(#avBg)"/>
+                        <ellipse cx="32" cy="62" rx="24" ry="17" fill="#0d3f86" opacity="0.28"/>
+                        <path d="M9 66c1.6-12.6 10.8-20.2 23-20.2S53.4 53.4 55 66z" fill="url(#avFig)"/>
+                        <circle cx="32" cy="27" r="11.5" fill="#0d3f86" opacity="0.22"/>
+                        <circle cx="32" cy="25.5" r="11.5" fill="url(#avFig)"/>
+                        <rect width="64" height="64" fill="url(#avShine)"/>
+                      </g>
+                    </svg>
+                  </span>
+                  <span class="home-avatar-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2.4h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.66 8.88a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.04.24.25.42.49.42h3.84c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>
+                  </span>
+                </button>
+              </div>
+            </header>
+
+            <section class="home-card" aria-label="Profit summary">
+              <div class="home-card-figures" role="button" tabindex="0" id="home-card-open" title="Open Net Profit report">
+                <span class="home-card-label">Net Profit</span>
+                <div id="home-net-profit" class="home-card-value">Rs.0<small>.00</small></div>
+                <span class="home-card-label">Revenue</span>
+                <div id="home-revenue" class="home-card-value home-card-value-sm">Rs.0<small>.00</small></div>
+                <span id="home-period-label" class="home-period-chip">Today</span>
+              </div>
+              <div class="home-card-chart">
+                <svg id="home-pie" viewBox="0 0 120 120" aria-hidden="true"></svg>
+                <div class="home-pie-legend">
+                  <span><i class="lg-profit"></i>Profit</span>
+                  <span><i class="lg-cost"></i>Cost</span>
+                  <span><i class="lg-exp"></i>Expenses</span>
+                </div>
+              </div>
+              <div class="home-pop-anchor home-cal-anchor">
+                <button type="button" id="home-period-btn" class="home-cal-btn" aria-label="Choose period" data-no-loading>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M8 2.5v4M16 2.5v4M3 10h18"/><path d="M7.5 14h.01M12 14h.01M16.5 14h.01M7.5 17.5h.01M12 17.5h.01"/></svg>
+                </button>
+                <div id="home-period-menu" class="home-pop home-menu hidden">
+                  <button type="button" data-period="today" data-no-loading>Today</button>
+                  <button type="button" data-period="week" data-no-loading>Last 7 Days</button>
+                  <button type="button" data-period="month" data-no-loading>This Month</button>
+                  <button type="button" data-period="all" data-no-loading>All Time</button>
+                </div>
+              </div>
+            </section>
+
+            <div class="home-actions">
+              <button type="button" class="home-round-btn" onclick="app.navigate('history')" aria-label="Bill history" title="Bill history">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V3h6v1"/><rect x="9" y="2.5" width="6" height="3" rx="1"/><path d="M8.5 10h7M8.5 13.5h7M8.5 17h4.5"/></svg>
+              </button>
+              <button type="button" class="home-billing-btn" onclick="app.navigate('billing')">
+                <span>Go To Billing</span>
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4.3v15.4a1 1 0 0 0 1.5.86l12.6-7.7a1 1 0 0 0 0-1.72L7.5 3.44A1 1 0 0 0 6 4.3z"/></svg>
+              </button>
+            </div>
+
+            <div class="home-search-row">
+              <label class="home-search">
+                <input type="search" id="home-search" placeholder="Search here" autocomplete="off" />
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+              </label>
+              <div class="home-pop-anchor">
+                <button type="button" id="home-filter-btn" class="home-filter-btn" aria-label="Filter transactions" data-no-loading>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/><circle cx="9" cy="6.5" r="2.2" fill="#3a3a3a"/><circle cx="15.5" cy="12" r="2.2" fill="#3a3a3a"/><circle cx="8" cy="17.5" r="2.2" fill="#3a3a3a"/></svg>
+                  <span id="home-filter-dot" class="home-filter-dot hidden"></span>
+                </button>
+                <div id="home-filter-menu" class="home-pop home-menu home-menu-right hidden">
+                  <button type="button" data-filter="all" data-no-loading>All bills</button>
+                  <button type="button" data-filter="paid" data-no-loading>Paid</button>
+                  <button type="button" data-filter="due" data-no-loading>Due</button>
+                  <button type="button" data-filter="void" data-no-loading>Cancelled / Returned</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="home-list-head">
+              <h2>Transactions</h2>
+              <button type="button" id="home-sort-btn" class="home-sort-btn" data-no-loading>Sort by <strong id="home-sort-label">Latest</strong> <span aria-hidden="true">▾</span></button>
+            </div>
+            <div id="home-transactions" class="home-list"></div>
+            <button type="button" id="home-view-all" class="home-view-all" onclick="app.navigate('history')">View all bills</button>
+          </div>
         </div>
       </div>
 
@@ -2525,7 +2646,7 @@
     <script src="js/deploy-config.js?v=146"></script>
     <script src="js/supabase-config.js?v=146"></script>
     <script src="js/db.js?v=159"></script>
-    <script src="js/auth.js?v=146"></script>
+    <script src="js/auth.js?v=160"></script>
     <script src="js/billing.js?v=158"></script>
     <script src="js/history.js?v=146"></script>
     <script src="js/customers.js?v=146"></script>
@@ -2537,13 +2658,14 @@
     <script src="js/inventory.js?v=146"></script>
     <script src="js/share.js?v=146"></script>
     <script src="js/clear-inputs.js?v=147"></script>
+    <script src="js/home.js?v=160"></script>
     <script src="js/drafts.js?v=158"></script>
-    <script src="js/app.js?v=159"></script>
+    <script src="js/app.js?v=160"></script>
     <script>
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => {
           navigator.serviceWorker
-            .register("./sw.js?v=172")
+            .register("./sw.js?v=174")
             .then((reg) => {
               console.log("SW registered:", reg.scope);
             })

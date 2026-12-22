@@ -201,7 +201,7 @@ class Auth {
 
   login() {
     this.isAuthenticated = true;
-    app.navigate('billing');
+    app.navigate('home');
   }
 
   logout() {

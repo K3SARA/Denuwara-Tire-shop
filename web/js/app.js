@@ -219,6 +219,7 @@ class App {
     }
 
     try {
+      if (window.homePage) window.homePage.init();
       if (window.billing) await window.billing.init();
       if (window.historyView) window.historyView.init();
       if (window.inventory) await window.inventory.init();
@@ -332,6 +333,7 @@ class App {
     }
 
     const pageNames = {
+      home: 'Home',
       billing: 'Billing',
       inventory: 'Inventory',
       customers: 'Customers',
@@ -366,6 +368,9 @@ class App {
         const navItem = document.getElementById(`nav-${pageId}`);
         if (navItem) navItem.classList.add('active');
 
+        if (pageId === 'home' && window.homePage) {
+          await window.homePage.render();
+        }
         if (pageId === 'history' && window.historyView) {
           await window.historyView.render();
         }
