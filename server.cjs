@@ -547,8 +547,12 @@ async function handleApi(req, res) {
   }
 
   if (req.method === 'GET' && req.url === '/api/health') {
+    // Answers at once, even while data is still loading after a cold start,
+    // so the platform proxy and the app never time out waiting. Data calls
+    // below wait for loading to finish.
     sendJson(req, res, 200, {
       ok: true,
+      ready: dbReady,
       storage: pgPool ? 'postgres' : 'file',
       timestamp: new Date().toISOString()
     });
@@ -562,6 +566,7 @@ async function handleApi(req, res) {
 
   try {
     const payload = await readJsonBody(req);
+    await dbReadyPromise;
     const providedSecret = getProvidedAuthSecret(req, payload);
 
     if (!API_SECRET || providedSecret !== API_SECRET) {
@@ -597,11 +602,12 @@ function serveStatic(req, res) {
   if (pathname === '/') pathname = '/index.html';
 
   if (pathname === '/js/deploy-config.js') {
-    res.writeHead(200, {
-      'Content-Type': 'text/javascript; charset=utf-8',
-      'Cache-Control': 'no-store'
+    // The API secret may be restored from PostgreSQL during start-up, so wait
+    // for loading before handing it out.
+    dbReadyPromise.then(() => sendDeployConfig(res), () => {
+      res.writeHead(503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      res.end('Server is starting.');
     });
-    res.end(`window.LYNKBAY_API_BASE_URL = window.LYNKBAY_API_BASE_URL || '';\nwindow.LYNKBAY_API_SECRET = ${JSON.stringify(API_SECRET)};\n`);
     return;
   }
 
@@ -612,6 +618,18 @@ function serveStatic(req, res) {
     return;
   }
 
+  serveFile(filePath, res);
+}
+
+function sendDeployConfig(res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/javascript; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  res.end(`window.LYNKBAY_API_BASE_URL = window.LYNKBAY_API_BASE_URL || '';\nwindow.LYNKBAY_API_SECRET = ${JSON.stringify(API_SECRET)};\n`);
+}
+
+function serveFile(filePath, res) {
   fs.readFile(filePath, (err, content) => {
     if (err) {
       res.writeHead(404);
@@ -627,34 +645,41 @@ function serveStatic(req, res) {
   });
 }
 
-initDatabase()
+// Start listening straight away so a cold start (e.g. waking from Railway's
+// serverless sleep) answers the first request quickly. Shop data loads in the
+// background; data calls and deploy-config.js wait on dbReadyPromise.
+let dbReady = false;
+const dbReadyPromise = initDatabase();
+dbReadyPromise
   .then(() => {
-    const server = http.createServer((req, res) => {
-      if (req.url.startsWith('/api/')) {
-        handleApi(req, res);
-        return;
-      }
-      serveStatic(req, res);
-    });
-
-    server.listen(PORT, HOST, () => {
-      console.log(`LynkBay server running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
-      console.log(`Storage engine: ${pgPool ? 'PostgreSQL' : 'Local file (' + DATA_FILE + ')'}`);
-    });
-
-    const shutdown = async () => {
-      console.log('Shutting down LynkBay server...');
-      server.close();
-      if (pgPool) {
-        await pgPool.end().catch(() => {});
-      }
-      process.exit(0);
-    };
-
-    process.on('SIGINT', shutdown);
-    process.on('SIGTERM', shutdown);
+    dbReady = true;
+    console.log(`Data loaded. Storage engine: ${pgPool ? 'PostgreSQL' : 'Local file (' + DATA_FILE + ')'}`);
   })
   .catch((err) => {
-    console.error(err);
+    console.error('Failed to load data:', err);
     process.exit(1);
   });
+
+const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/api/')) {
+    handleApi(req, res);
+    return;
+  }
+  serveStatic(req, res);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`LynkBay server running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+});
+
+const shutdown = async () => {
+  console.log('Shutting down LynkBay server...');
+  server.close();
+  if (pgPool) {
+    await pgPool.end().catch(() => {});
+  }
+  process.exit(0);
+};
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

@@ -2845,33 +2845,111 @@ class SyncCapableDatabase extends Database {
     }
 
     if (window.location && window.location.protocol !== 'file:') {
-      try {
-        const response = await fetch(this.apiUrl('/api/health'), { cache: 'no-store' });
-        this.remote = response.ok;
-      } catch (err) {
-        this.remote = false;
-      }
+      this.remote = await this.waitForServer();
     }
 
-    if (this.remote) return;
+    if (this.remote) {
+      await this.ensureApiSecret();
+      return;
+    }
     return super.init();
   }
 
-  async callRemote(method, args) {
-    const headers = { 'Content-Type': 'application/json' };
-    if (window.LYNKBAY_API_SECRET) {
-      headers['X-LynkBay-Secret'] = window.LYNKBAY_API_SECRET;
+  sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+    if (typeof AbortController === 'undefined') return fetch(url, options);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
     }
-    const response = await fetch(this.apiUrl('/api/db/call'), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ method, args })
+  }
+
+  // A server waking from serverless sleep can briefly answer with 502/503/504
+  // or drop the connection. Keep trying for a short while instead of falling
+  // back to device-only storage, which would split the shop's data.
+  // Gives up at once when the device is offline or there is no server here (4xx).
+  async waitForServer(maxWaitMs = 30000) {
+    const deadline = Date.now() + maxWaitMs;
+    let delay = 1000;
+    for (;;) {
+      try {
+        const response = await this.fetchWithTimeout(this.apiUrl('/api/health'), { cache: 'no-store' }, 10000);
+        if (response.ok) return true;
+        if (response.status < 500) return false;
+      } catch (err) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      }
+      if (Date.now() + delay > deadline) return false;
+      window.dispatchEvent(new CustomEvent('lynkbay:server-waking'));
+      await this.sleep(delay);
+      delay = Math.min(delay * 1.5, 4000);
+    }
+  }
+
+  // deploy-config.js carries the API secret. If it failed to load while the
+  // server was waking, load it again now that the server answers.
+  async ensureApiSecret() {
+    if (window.LYNKBAY_API_SECRET) return;
+    await new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = this.apiUrl(`/js/deploy-config.js?t=${Date.now()}`);
+      script.onload = resolve;
+      script.onerror = resolve;
+      document.head.appendChild(script);
     });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || !payload.ok) {
-      throw new Error(payload.error || 'Server database request failed.');
+  }
+
+  async callRemote(method, args) {
+    const isRead = /^(get|export)/.test(method);
+    const body = JSON.stringify({ method, args });
+    const deadline = Date.now() + 30000;
+    let delay = 1000;
+
+    for (;;) {
+      const headers = { 'Content-Type': 'application/json' };
+      if (window.LYNKBAY_API_SECRET) {
+        headers['X-LynkBay-Secret'] = window.LYNKBAY_API_SECRET;
+      }
+
+      let response;
+      try {
+        response = await fetch(this.apiUrl('/api/db/call'), { method: 'POST', headers, body });
+      } catch (err) {
+        // A dropped connection may have reached the server, so only reads are
+        // retried; a save is not resent in case it went through.
+        if (!isRead || Date.now() + delay > deadline) {
+          throw new Error('Cannot reach the server. Check the connection and try again.');
+        }
+        await this.sleep(delay);
+        delay = Math.min(delay * 1.5, 4000);
+        continue;
+      }
+
+      // 502/503/504 come from the host while the server is still waking; the
+      // request never reached the app, so it is safe to send again.
+      if ([502, 503, 504].includes(response.status) && Date.now() + delay <= deadline) {
+        await this.sleep(delay);
+        delay = Math.min(delay * 1.5, 4000);
+        continue;
+      }
+
+      if (response.status === 401 && !window.LYNKBAY_API_SECRET && Date.now() <= deadline) {
+        await this.ensureApiSecret();
+        if (window.LYNKBAY_API_SECRET) continue;
+      }
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error || 'Server database request failed.');
+      }
+      return payload.result;
     }
-    return payload.result;
   }
 }
 

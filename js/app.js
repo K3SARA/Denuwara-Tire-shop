@@ -185,6 +185,20 @@ class App {
 
   async ensureReady() {
     if (this.isReady) return;
+    // Always wait for the data connection itself (it may be waiting for a
+    // sleeping server to wake); only the page set-up after it is time-limited.
+    if (this._dbInitPromise) {
+      const sub = document.getElementById('global-loading-subtext');
+      const onWaking = () => {
+        if (sub) { sub.textContent = 'Waking up the server…'; sub.style.display = 'block'; }
+      };
+      window.addEventListener('lynkbay:server-waking', onWaking);
+      try {
+        await this._dbInitPromise.catch(() => {});
+      } finally {
+        window.removeEventListener('lynkbay:server-waking', onWaking);
+      }
+    }
     if (this._readyPromise) {
       await Promise.race([
         this._readyPromise,
@@ -196,7 +210,8 @@ class App {
 
   async initDataAndViews() {
     try {
-      await window.db.init();
+      this._dbInitPromise = window.db.init();
+      await this._dbInitPromise;
     } catch (e) {
       console.error('DB Init error', e);
       alert('App failed to start database. Please refresh and try again.');

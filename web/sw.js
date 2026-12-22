@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cashew-billing-v171';
+const CACHE_NAME = 'cashew-billing-v172';
 const ASSETS = [
   './',
   './index.html',
@@ -20,9 +20,9 @@ const ASSETS = [
   './vendor/leaflet/images/layers-2x.png',
   './js/deploy-config.js?v=146',
   './js/supabase-config.js?v=146',
-  './js/db.js?v=154',
+  './js/db.js?v=159',
   './js/auth.js?v=146',
-  './js/app.js?v=158',
+  './js/app.js?v=159',
   './js/billing.js?v=158',
   './js/history.js?v=146',
   './js/customers.js?v=146',
@@ -85,9 +85,15 @@ self.addEventListener('fetch', (e) => {
   // HTML navigation: network-first so users always get fresh HTML after updates.
   // Falls back to cached index.html when offline.
   if (e.request.mode === 'navigate') {
+    const cachedPage = () =>
+      caches.open(CACHE_NAME).then(async (cache) =>
+        (await cache.match(e.request, { ignoreSearch: true })) ||
+        (await cache.match('./index.html'))
+      );
+
     e.respondWith(
       fetch(e.request)
-        .then((res) => {
+        .then(async (res) => {
           if (res && res.ok) {
             try {
               const copy = res.clone();
@@ -95,15 +101,19 @@ self.addEventListener('fetch', (e) => {
                 .then((cache) => cache.put(e.request, copy))
                 .catch(() => {});
             } catch (err) {}
+            return res;
+          }
+          // A 5xx here usually means the host is still waking the server
+          // (serverless sleep). Open the saved copy instead of an error page;
+          // the app's own data calls wait for the server to come up.
+          if (res && res.status >= 500) {
+            const page = await cachedPage();
+            if (page) return page;
           }
           return res;
         })
-        .catch(() =>
-          caches.open(CACHE_NAME).then(async (cache) =>
-            (await cache.match(e.request, { ignoreSearch: true })) ||
-            (await cache.match('./index.html')) ||
-            new Response('Offline', { status: 504 })
-          )
+        .catch(async () =>
+          (await cachedPage()) || new Response('Offline', { status: 504 })
         )
     );
     return;
