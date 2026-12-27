@@ -2250,7 +2250,7 @@ class ReportsView {
   async render() {
     const { view } = this.getInputs();
     if (!view) return;
-    view.innerHTML = '<div class="report-loading">Loading report...</div>';
+    view.innerHTML = window.jcoLoadingBlock ? jcoLoadingBlock('Loading report...') : '<div class="report-loading">Loading report...</div>';
 
     const [bills, products, logs, expenses, auditLogs, customers, suppliers, supplierPurchases, supplierPayments] = await Promise.all([
       window.db.getBills(),

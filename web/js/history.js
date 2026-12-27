@@ -763,7 +763,7 @@ class HistoryView {
     this.bindFilters();
 
     if (container) {
-      container.innerHTML = '<div style="text-align:center; padding:20px; color:var(--text-muted)">Loading...</div>';
+      container.innerHTML = window.jcoLoadingBlock ? jcoLoadingBlock('Loading bills...') : 'Loading...';
     }
 
     this._displayLimit = 50;

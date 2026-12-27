@@ -597,8 +597,8 @@ input[type="date"].input-field:not(.date-picker-input) {
 
 .global-loading-spinner-wrap {
   position: relative;
-  width: 46px;
-  height: 46px;
+  width: auto;
+  min-height: 48px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -751,3 +751,48 @@ html[data-theme="dark"] .cheque-image-preview-container {
 }
 
 
+
+/* =========================================================
+   J&Co loading animation (icons/jco-loader.svg, drawn by js/loader.js)
+   ========================================================= */
+.jco-loader { display: block; max-width: 100%; height: auto; overflow: visible; --loader-color: var(--text-main, #181722); }
+html[data-theme="dark"] .jco-loader { --loader-color: #f3f4f6; }
+.global-loading-card .jco-loader { --loader-color: var(--text-main, #181722); }
+html[data-theme="dark"] .global-loading-card .jco-loader { --loader-color: #f3f4f6; }
+#home-page .jco-loader { --loader-color: #ffffff; }
+.jco-loader-slot { display: block; line-height: 0; }
+.jco-loader .jco-line{stroke:var(--loader-color,#181722);stroke-width:62;stroke-dasharray:1 3;animation:3.4s infinite both}
+.jco-loader .jco-dot{fill:var(--loader-color,#181722)}
+.jco-loader .jco-x{animation:jco-x 3.4s linear infinite both}
+.jco-loader .jco-y{animation:jco-y 3.4s infinite both}
+.jco-loader .jco-dot{transform-origin:986.7px 335.6px;animation:jco-squash 3.4s ease-in-out infinite both}
+.jco-loader .jco-j{animation-name:jco-j}
+@keyframes jco-j{0%,6.47%{stroke-dashoffset:1.02;animation-timing-function:cubic-bezier(.45,0,.2,1)}22.06%,80%{stroke-dashoffset:0;animation-timing-function:cubic-bezier(.6,0,.6,1)}90.59%,100%{stroke-dashoffset:1.02}}
+.jco-loader .jco-a{animation-name:jco-a}
+@keyframes jco-a{0%,20.59%{stroke-dashoffset:1.02;animation-timing-function:cubic-bezier(.45,0,.2,1)}35.88%,70.59%{stroke-dashoffset:0;animation-timing-function:cubic-bezier(.6,0,.6,1)}78.82%,100%{stroke-dashoffset:1.02}}
+.jco-loader .jco-d{animation-name:jco-d}
+@keyframes jco-d{0%,15.29%{stroke-dashoffset:1.02;animation-timing-function:cubic-bezier(.45,0,.2,1)}21.76%,77.65%{stroke-dashoffset:0;animation-timing-function:cubic-bezier(.6,0,.6,1)}82.35%,100%{stroke-dashoffset:1.02}}
+.jco-loader .jco-c{animation-name:jco-c}
+@keyframes jco-c{0%,25.88%{stroke-dashoffset:1.02;animation-timing-function:cubic-bezier(.45,0,.2,1)}41.76%,70%{stroke-dashoffset:0;animation-timing-function:cubic-bezier(.6,0,.6,1)}80.59%,100%{stroke-dashoffset:1.02}}
+.jco-loader .jco-o{animation-name:jco-o}
+@keyframes jco-o{0%,34.71%{stroke-dashoffset:1.02;animation-timing-function:cubic-bezier(.45,0,.2,1)}50.59%,66.47%{stroke-dashoffset:0;animation-timing-function:cubic-bezier(.6,0,.6,1)}76.47%,100%{stroke-dashoffset:1.02}}
+.jco-loader .jco-d{stroke-width:40}
+@keyframes jco-x{0%,4.41%{transform:translateX(-886.7px)}13.24%{transform:translateX(-621.7px)}22.06%{transform:translateX(-375.7px)}30.88%{transform:translateX(-156.7px)}39.71%{transform:translateX(0.0px)}72.06%{transform:none;animation-timing-function:cubic-bezier(.6,0,.3,1)}95.59%,100%{transform:translateX(-886.7px)}}
+@keyframes jco-y{0%,4.41%{transform:none;animation-timing-function:cubic-bezier(.2,.6,.4,1)}8.82%{transform:translateY(-95px);animation-timing-function:cubic-bezier(.6,0,.8,.4)}13.24%{transform:none;animation-timing-function:cubic-bezier(.2,.6,.4,1)}17.65%{transform:translateY(-95px);animation-timing-function:cubic-bezier(.6,0,.8,.4)}22.06%{transform:none;animation-timing-function:cubic-bezier(.2,.6,.4,1)}26.47%{transform:translateY(-95px);animation-timing-function:cubic-bezier(.6,0,.8,.4)}30.88%{transform:none;animation-timing-function:cubic-bezier(.2,.6,.4,1)}35.29%{transform:translateY(-120px);animation-timing-function:cubic-bezier(.6,0,.8,.4)}39.71%{transform:none;animation-timing-function:cubic-bezier(.2,.6,.4,1)}100%{transform:none}}
+@keyframes jco-squash{0%{transform:none}3.82%{transform:scale(1.18,.78)}6.76%{transform:scale(.92,1.1)}12.94%{transform:scale(.96,1.05)}14.12%{transform:scale(1.18,.8)}15.59%{transform:scale(.92,1.1)}21.76%{transform:scale(.96,1.05)}22.94%{transform:scale(1.18,.8)}24.41%{transform:scale(.92,1.1)}30.59%{transform:scale(.96,1.05)}31.76%{transform:scale(1.18,.8)}33.24%{transform:scale(.92,1.1)}39.41%{transform:scale(.96,1.05)}40.59%{transform:scale(1.18,.8)}45.59%,66.18%{transform:none}70%{transform:scale(1.12,.86)}82.35%{transform:scale(1.15,.9)}92.65%,100%{transform:none}}
+@keyframes jco-fade{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){
+  .jco-loader .jco-line,.jco-loader .jco-x,.jco-loader .jco-y{animation:none}
+  .jco-loader .jco-dot{animation:jco-fade 2s ease-in-out infinite}
+}
+/* Loader inside lists and reports while their data loads */
+.jco-loading-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 34px 16px;
+  color: var(--text-muted, #666);
+}
+.jco-loading-caption { font-size: 0.85rem; font-weight: 600; }

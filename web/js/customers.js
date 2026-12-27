@@ -1773,7 +1773,7 @@ class CustomersPage {
   async render() {
     const list = document.getElementById('customers-list');
     if (list) {
-      list.innerHTML = '<div style="text-align:center; padding:20px; color:var(--text-muted)">Loading...</div>';
+      list.innerHTML = window.jcoLoadingBlock ? jcoLoadingBlock('Loading customers...') : 'Loading...';
     }
 
     this.bindEvents();
