@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cashew-billing-v176';
+const CACHE_NAME = 'cashew-billing-v177';
 const ASSETS = [
   './',
   './index.html',
@@ -32,7 +32,7 @@ const ASSETS = [
   './js/pdf.js?v=146',
   './js/reports.js?v=163',
   './js/inventory.js?v=146',
-  './js/share.js?v=146',
+  './js/share.js?v=164',
   './js/receipt-print.js?v=146',
   './js/receipt-preview.js?v=146',
   './js/loader.js?v=163',
