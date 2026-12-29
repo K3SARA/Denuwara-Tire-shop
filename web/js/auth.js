@@ -202,6 +202,7 @@ class Auth {
   login() {
     this.isAuthenticated = true;
     app.navigate('home');
+    setTimeout(() => window.localRecovery?.autoCheck(), 1200);
   }
 
   logout() {

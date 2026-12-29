@@ -276,10 +276,14 @@ const ALLOWED_METHODS = new Set([
   'getPurchases',
   'getPurchaseById',
   'addPurchase',
+  'updatePurchase',
   'deletePurchase',
   'getSupplierPayments',
+  'getSupplierPaymentById',
   'addSupplierPayment',
-  'deleteSupplierPayment'
+  'updateSupplierPayment',
+  'deleteSupplierPayment',
+  'recalculateSupplierBalances'
 ]);
 
 const READ_ONLY_PREFIXES = ['get', 'export'];

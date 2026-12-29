@@ -5859,3 +5859,17 @@ html[data-theme="dark"] .item-cost-box.is-profit .item-cost-note { color: #7fd39
 html[data-theme="dark"] .item-cost-box.is-loss { background: rgba(220, 38, 38, 0.12); }
 html[data-theme="dark"] .item-cost-box.is-loss .item-cost-note { color: #ff8a8a; }
 html[data-theme="dark"] .item-cost-box.is-warn .item-cost-note { color: #fbbf24; }
+
+/* Records found only on this device */
+.local-recovery-content { max-width: 560px; }
+.local-recovery-help { font-size: 0.86rem; color: var(--text-muted); margin: 0 0 12px; line-height: 1.45; text-align: center; }
+.local-recovery-list { max-height: 46vh; overflow-y: auto; border: 1px solid var(--border-color, rgba(0,0,0,0.1)); border-radius: 12px; }
+.local-recovery-group { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding: 10px 12px 6px; background: var(--bg-color, rgba(0,0,0,0.03)); }
+.local-recovery-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border-color, rgba(0,0,0,0.08)); cursor: pointer; }
+.local-recovery-row input { width: 18px; height: 18px; flex-shrink: 0; }
+.local-recovery-row .lr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.local-recovery-row .lr-main strong { font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-recovery-row .lr-main small { font-size: 0.78rem; color: var(--text-muted); }
+.local-recovery-row .lr-amount { font-weight: 700; font-size: 0.9rem; white-space: nowrap; }
+.local-recovery-stock { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; font-size: 0.84rem; color: var(--text-main); }
+.local-recovery-stock input { margin-top: 2px; width: 18px; height: 18px; flex-shrink: 0; }

@@ -1,0 +1,331 @@
+// Finds supplier purchases and payments that were saved only in this browser's
+// own storage (for example while the server was asleep and the app fell back
+// to device storage) and lets the user upload them to the server.
+class LocalRecovery {
+  constructor() {
+    this.found = null;
+    this.running = false;
+  }
+
+  norm(value) {
+    return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  money(value) {
+    return Math.round((Number(value) || 0) * 100) / 100;
+  }
+
+  purchaseKey(p, supplierName) {
+    return `pur|${this.norm(supplierName)}|${String(p.invoiceNumber || '').trim()}|${p.date || ''}|${this.money(p.totalAmount)}`;
+  }
+
+  paymentKey(p, supplierName) {
+    return `pay|${this.norm(supplierName)}|${p.date || ''}|${this.money(p.amount)}|${this.norm(p.method || 'cash')}`;
+  }
+
+  // Opens this browser's own database without touching the server connection.
+  async openLocal() {
+    if (!window.Database || typeof indexedDB === 'undefined') return null;
+    const local = new window.Database();
+    await local.init();
+    return local;
+  }
+
+  async scan() {
+    if (!window.db || !window.db.remote) return { purchases: [], payments: [] };
+    const local = await this.openLocal();
+    if (!local) return { purchases: [], payments: [] };
+
+    let localSuppliers;
+    let localPurchases;
+    let localPayments;
+    try {
+      [localSuppliers, localPurchases, localPayments] = await Promise.all([
+        local.getSuppliers(), local.getPurchases(), local.getSupplierPayments()
+      ]);
+    } finally {
+      if (local.db) local.db.close();
+    }
+    localSuppliers = localSuppliers || [];
+    localPurchases = localPurchases || [];
+    localPayments = localPayments || [];
+    if (!localPurchases.length && !localPayments.length) return { purchases: [], payments: [] };
+
+    const [serverSuppliers, serverPurchases, serverPayments] = await Promise.all([
+      window.db.getSuppliers(), window.db.getPurchases(), window.db.getSupplierPayments()
+    ]);
+
+    const localNameById = new Map(localSuppliers.map((s) => [Number(s.id), s.name]));
+    const serverNameById = new Map((serverSuppliers || []).map((s) => [Number(s.id), s.name]));
+    const localName = (r) => localNameById.get(Number(r.supplierId)) || r.supplierName || '';
+    const serverName = (r) => serverNameById.get(Number(r.supplierId)) || r.supplierName || '';
+
+    // A record counts as already on the server when it is the same record
+    // (same supplier and timestamp), the same bill number from the same
+    // supplier, or has the same details.
+    const purStamps = new Set();
+    const purInvoices = new Set();
+    const purKeys = new Set();
+    (serverPurchases || []).forEach((p) => {
+      const name = this.norm(serverName(p));
+      if (p.timestamp) purStamps.add(`${name}|${p.timestamp}`);
+      if (p.created_at) purStamps.add(`${name}|${p.created_at}`);
+      const inv = String(p.invoiceNumber || '').trim();
+      if (inv) purInvoices.add(`${name}|${inv}`);
+      purKeys.add(this.purchaseKey(p, serverName(p)));
+    });
+
+    const payStamps = new Set();
+    const payKeys = new Set();
+    (serverPayments || []).forEach((p) => {
+      const name = this.norm(serverName(p));
+      if (p.timestamp) payStamps.add(`${name}|${p.timestamp}`);
+      payKeys.add(this.paymentKey(p, serverName(p)));
+    });
+
+    const purchases = localPurchases.filter((p) => {
+      const name = this.norm(localName(p));
+      if (!name) return false;
+      if (p.timestamp && purStamps.has(`${name}|${p.timestamp}`)) return false;
+      if (p.created_at && purStamps.has(`${name}|${p.created_at}`)) return false;
+      const inv = String(p.invoiceNumber || '').trim();
+      if (inv && purInvoices.has(`${name}|${inv}`)) return false;
+      return !purKeys.has(this.purchaseKey(p, localName(p)));
+    }).map((p) => ({ ...p, supplierName: localName(p) }));
+
+    const payments = localPayments.filter((p) => {
+      const name = this.norm(localName(p));
+      if (!name) return false;
+      if (p.timestamp && payStamps.has(`${name}|${p.timestamp}`)) return false;
+      return !payKeys.has(this.paymentKey(p, localName(p)));
+    }).map((p) => ({ ...p, supplierName: localName(p) }));
+
+    const byDateDesc = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0);
+    purchases.sort(byDateDesc);
+    payments.sort(byDateDesc);
+
+    const localSupplierByName = new Map(localSuppliers.map((s) => [this.norm(s.name), s]));
+    return { purchases, payments, localSupplierByName };
+  }
+
+  fingerprint(found) {
+    return [
+      ...found.purchases.map((p) => this.purchaseKey(p, p.supplierName)),
+      ...found.payments.map((p) => this.paymentKey(p, p.supplierName))
+    ].sort().join('\n');
+  }
+
+  // Runs after login. Asks only when it finds records it has not asked about before.
+  async autoCheck() {
+    try {
+      if (window.app && window.app._dbInitPromise) await window.app._dbInitPromise.catch(() => {});
+      if (!window.db || !window.db.remote) return;
+      const found = await this.scan();
+      if (!found.purchases.length && !found.payments.length) return;
+      if (localStorage.getItem('local_recovery_dismissed') === this.fingerprint(found)) return;
+      this.show(found);
+    } catch (err) {
+      console.warn('Device record check failed:', err);
+    }
+  }
+
+  // From the "Check This Device" button: always reports the result.
+  async manualCheck() {
+    if (!window.db || !window.db.remote) {
+      alert('This app is not connected to the server right now, so there is nothing to compare with.');
+      return;
+    }
+    try {
+      const found = await (window.app ? window.app.withLoading(() => this.scan(), 'Checking this device...', 'Comparing with the server') : this.scan());
+      if (!found.purchases.length && !found.payments.length) {
+        alert('All supplier purchases and payments on this device are already on the server.');
+        return;
+      }
+      this.show(found);
+    } catch (err) {
+      alert(`Could not check this device: ${err.message || err}`);
+    }
+  }
+
+  esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  fmt(value) {
+    return this.money(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  ensureModal() {
+    let modal = document.getElementById('local-recovery-modal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'local-recovery-modal';
+    modal.className = 'modal-overlay';
+    modal.innerHTML = `
+      <div class="modal-content local-recovery-content">
+        <div class="modal-handle"></div>
+        <h2 style="margin-bottom: 8px; text-align: center">Records Found Only on This Device</h2>
+        <p class="local-recovery-help">These supplier records are saved in this browser but are not on the server, so other devices cannot see them. This can happen if the app was opened while the server was asleep. Untick anything that was deleted on purpose, then upload the rest.</p>
+        <div id="local-recovery-list" class="local-recovery-list"></div>
+        <label class="local-recovery-stock">
+          <input type="checkbox" id="local-recovery-add-stock" />
+          <span>Also add the purchased quantities to inventory stock. Leave this off if the stock was already corrected by hand.</span>
+        </label>
+        <button id="btn-local-recovery-upload" type="button" class="btn-primary" style="margin: 14px 0 0; width: 100%">Upload Selected to Server</button>
+        <button id="btn-local-recovery-later" type="button" class="btn-primary" style="margin: 10px 0 0; background: none; color: var(--text-main); font-weight: 400; width: 100%">Not Now</button>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.querySelector('#btn-local-recovery-upload').addEventListener('click', () => this.upload());
+    modal.querySelector('#btn-local-recovery-later').addEventListener('click', () => {
+      if (this.found) localStorage.setItem('local_recovery_dismissed', this.fingerprint(this.found));
+      this.close();
+    });
+    return modal;
+  }
+
+  show(found) {
+    this.found = found;
+    const modal = this.ensureModal();
+    const list = modal.querySelector('#local-recovery-list');
+    const rows = [];
+    if (found.purchases.length) {
+      rows.push(`<div class="local-recovery-group">Purchase bills (${found.purchases.length})</div>`);
+      found.purchases.forEach((p, i) => {
+        rows.push(`<label class="local-recovery-row">
+          <input type="checkbox" data-kind="purchase" data-index="${i}" checked />
+          <span class="lr-main"><strong>${this.esc(p.supplierName)}</strong><small>${this.esc(p.date)} · #${this.esc(p.invoiceNumber || '-')} · ${(p.items || []).length} item(s)</small></span>
+          <span class="lr-amount">Rs. ${this.fmt(p.totalAmount)}</span>
+        </label>`);
+      });
+    }
+    if (found.payments.length) {
+      rows.push(`<div class="local-recovery-group">Supplier payments (${found.payments.length})</div>`);
+      found.payments.forEach((p, i) => {
+        rows.push(`<label class="local-recovery-row">
+          <input type="checkbox" data-kind="payment" data-index="${i}" checked />
+          <span class="lr-main"><strong>${this.esc(p.supplierName)}</strong><small>${this.esc(p.date)} · ${this.esc(p.method || 'cash')}${p.reference ? ` · ${this.esc(p.reference)}` : ''}</small></span>
+          <span class="lr-amount">Rs. ${this.fmt(p.amount)}</span>
+        </label>`);
+      });
+    }
+    list.innerHTML = rows.join('');
+    modal.querySelector('#local-recovery-add-stock').checked = false;
+    if (window.app) window.app.openModal('local-recovery-modal');
+    else modal.classList.add('active');
+  }
+
+  close() {
+    if (window.app) window.app.closeModal('local-recovery-modal');
+    else document.getElementById('local-recovery-modal')?.classList.remove('active');
+  }
+
+  async serverSupplierId(name, cache) {
+    const key = this.norm(name);
+    if (cache.has(key)) return cache.get(key);
+    const suppliers = await window.db.getSuppliers();
+    let match = (suppliers || []).find((s) => this.norm(s.name) === key);
+    if (!match) {
+      // The supplier itself exists only on this device: create it on the server.
+      const src = this.found.localSupplierByName.get(key) || {};
+      const res = await window.db.addSupplier(name, src.phone || '', src.address || '', src.contactPerson || '', src.bankDetails || '', src.openingBalance || 0);
+      if (!res || !res.ok) throw new Error((res && res.error) || `Could not add supplier ${name}.`);
+      match = { id: res.id, name };
+    }
+    const entry = { id: Number(match.id), name: match.name };
+    cache.set(key, entry);
+    return entry;
+  }
+
+  async upload() {
+    if (this.running || !this.found) return;
+    const modal = this.ensureModal();
+    const picked = [...modal.querySelectorAll('#local-recovery-list input[type="checkbox"]:checked')];
+    if (!picked.length) {
+      alert('Nothing is selected.');
+      return;
+    }
+    const addStock = modal.querySelector('#local-recovery-add-stock').checked;
+    this.running = true;
+    const done = { purchases: 0, payments: 0 };
+    const failed = [];
+    const cache = new Map();
+
+    const run = async () => {
+      // Purchases first (oldest first), so payments land on the right balance.
+      const purchases = picked.filter((el) => el.dataset.kind === 'purchase').map((el) => this.found.purchases[Number(el.dataset.index)]).reverse();
+      const payments = picked.filter((el) => el.dataset.kind === 'payment').map((el) => this.found.payments[Number(el.dataset.index)]).reverse();
+
+      for (const p of purchases) {
+        try {
+          const supplier = await this.serverSupplierId(p.supplierName, cache);
+          const notes = String(p.notes || '').trim();
+          const res = await window.db.addPurchase({
+            invoiceNumber: p.invoiceNumber,
+            supplierId: supplier.id,
+            supplierName: supplier.name,
+            date: p.date,
+            timestamp: p.timestamp,
+            items: p.items || [],
+            totalAmount: p.totalAmount,
+            paidAmount: p.paidAmount,
+            paymentMethod: p.paymentMethod,
+            notes: notes ? `${notes} [Recovered from device]` : '[Recovered from device]',
+            autoUpdateStock: addStock
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Save failed');
+          done.purchases += 1;
+        } catch (err) {
+          failed.push(`${p.supplierName} #${p.invoiceNumber || '-'} (${p.date}): ${err.message || err}`);
+        }
+      }
+
+      for (const p of payments) {
+        try {
+          const supplier = await this.serverSupplierId(p.supplierName, cache);
+          const chequeDetails = p.method === 'cheque'
+            ? { chequeNo: p.chequeNo || '', chequeDate: p.chequeDate || '', bank: p.bank || '' }
+            : {};
+          const res = await window.db.addSupplierPayment({
+            supplierId: supplier.id,
+            amount: p.amount,
+            method: p.method || 'cash',
+            chequeDetails,
+            reference: p.reference ? `${p.reference} [Recovered]` : '[Recovered from device]',
+            date: p.date
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'Save failed');
+          done.payments += 1;
+        } catch (err) {
+          failed.push(`Payment ${p.supplierName} ${p.date} Rs. ${this.fmt(p.amount)}: ${err.message || err}`);
+        }
+      }
+
+      if (done.purchases || done.payments) {
+        await window.db.recalculateSupplierBalances().catch(() => {});
+        await window.db.addAuditLog({
+          action: 'device_records_recovered',
+          entity: 'supplier',
+          details: { purchases: done.purchases, payments: done.payments, addStock, failed: failed.length }
+        }).catch(() => {});
+      }
+    };
+
+    try {
+      if (window.app) await window.app.withLoading(run, 'Uploading records...', 'Saving to the server');
+      else await run();
+    } finally {
+      this.running = false;
+    }
+
+    this.close();
+    localStorage.removeItem('local_recovery_dismissed');
+    if (window.suppliersPage && typeof window.suppliersPage.render === 'function') {
+      try { await window.suppliersPage.render(); } catch (err) { console.warn(err); }
+    }
+    let message = `Uploaded ${done.purchases} purchase bill(s) and ${done.payments} payment(s) to the server.`;
+    if (failed.length) message += `\n\nThese could not be uploaded:\n${failed.join('\n')}`;
+    alert(message);
+  }
+}
+
+window.localRecovery = new LocalRecovery();
