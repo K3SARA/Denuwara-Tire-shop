@@ -351,7 +351,9 @@ class Database {
     });
   }
 
-  async saveBillWithStockAndCollectionLog({ bill, stockDeltas = [], collectionLog = null, auditLog = null }) {
+  // keepTimestamp: used when recovering a bill saved earlier on a device, so it
+  // keeps its original time (and its payment logs keep theirs).
+  async saveBillWithStockAndCollectionLog({ bill, stockDeltas = [], collectionLog = null, auditLog = null, keepTimestamp = false }) {
     return new Promise((resolve, reject) => {
       const now = new Date().getTime();
       const tx = this.db.transaction(['settings', 'bills', 'products', 'collection_logs', 'audit_logs'], 'readwrite');
@@ -385,7 +387,7 @@ class Database {
             const payload = {
               ...bill,
               billNumber: nextBillNumber,
-              timestamp: now,
+              timestamp: (keepTimestamp && Number(bill.timestamp)) ? Number(bill.timestamp) : now,
               billStatus: bill.billStatus || 'active'
             };
             if (this.normalizeText(payload.paymentMethod) === 'cheque' && !payload.chequeStatus) {
@@ -403,7 +405,7 @@ class Database {
                     ...log,
                     billId: savedBill.id,
                     billNumber: savedBill.billNumber,
-                    timestamp: now
+                    timestamp: (keepTimestamp && Number(log.timestamp)) ? Number(log.timestamp) : now
                   });
                 });
               }

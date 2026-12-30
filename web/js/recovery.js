@@ -1,4 +1,4 @@
-// Finds supplier purchases and payments that were saved only in this browser's
+// Finds customer bills, supplier purchases and supplier payments that were saved only in this browser's
 // own storage (for example while the server was asleep and the app fell back
 // to device storage) and lets the user upload them to the server.
 class LocalRecovery {
@@ -19,6 +19,10 @@ class LocalRecovery {
     return `pur|${this.norm(supplierName)}|${String(p.invoiceNumber || '').trim()}|${p.date || ''}|${this.money(p.totalAmount)}`;
   }
 
+  billKey(b) {
+    return `bill|${this.norm(b.customerName)}|${b.billNumber || ''}|${b.date || ''}|${this.money(b.total)}`;
+  }
+
   paymentKey(p, supplierName) {
     return `pay|${this.norm(supplierName)}|${p.date || ''}|${this.money(p.amount)}|${this.norm(p.method || 'cash')}`;
   }
@@ -32,16 +36,19 @@ class LocalRecovery {
   }
 
   async scan() {
-    if (!window.db || !window.db.remote) return { purchases: [], payments: [] };
+    const empty = { bills: [], purchases: [], payments: [] };
+    if (!window.db || !window.db.remote) return empty;
     const local = await this.openLocal();
-    if (!local) return { purchases: [], payments: [] };
+    if (!local) return empty;
 
     let localSuppliers;
     let localPurchases;
     let localPayments;
+    let localBills;
+    let localLogs;
     try {
-      [localSuppliers, localPurchases, localPayments] = await Promise.all([
-        local.getSuppliers(), local.getPurchases(), local.getSupplierPayments()
+      [localSuppliers, localPurchases, localPayments, localBills, localLogs] = await Promise.all([
+        local.getSuppliers(), local.getPurchases(), local.getSupplierPayments(), local.getBills(), local.getCollectionLogs()
       ]);
     } finally {
       if (local.db) local.db.close();
@@ -49,11 +56,27 @@ class LocalRecovery {
     localSuppliers = localSuppliers || [];
     localPurchases = localPurchases || [];
     localPayments = localPayments || [];
-    if (!localPurchases.length && !localPayments.length) return { purchases: [], payments: [] };
+    // Voided or cancelled bills are not worth bringing back.
+    localBills = (localBills || []).filter((b) => (b.billStatus || 'active') === 'active');
+    localLogs = localLogs || [];
+    if (!localPurchases.length && !localPayments.length && !localBills.length) return empty;
 
-    const [serverSuppliers, serverPurchases, serverPayments] = await Promise.all([
-      window.db.getSuppliers(), window.db.getPurchases(), window.db.getSupplierPayments()
+    const [serverSuppliers, serverPurchases, serverPayments, serverBills] = await Promise.all([
+      window.db.getSuppliers(), window.db.getPurchases(), window.db.getSupplierPayments(), window.db.getBills()
     ]);
+
+    // A bill counts as already on the server when one has the same timestamp
+    // (the same bill, even if edited since) or the same number, customer,
+    // date and total.
+    const billStamps = new Set();
+    const billKeys = new Set();
+    (serverBills || []).forEach((b) => {
+      if (b.timestamp) billStamps.add(Number(b.timestamp));
+      billKeys.add(this.billKey(b));
+    });
+    const bills = localBills
+      .filter((b) => !(b.timestamp && billStamps.has(Number(b.timestamp))) && !billKeys.has(this.billKey(b)))
+      .map((b) => ({ ...b, logs: localLogs.filter((l) => l.billId !== undefined && Number(l.billId) === Number(b.id)) }));
 
     const localNameById = new Map(localSuppliers.map((s) => [Number(s.id), s.name]));
     const serverNameById = new Map((serverSuppliers || []).map((s) => [Number(s.id), s.name]));
@@ -101,15 +124,17 @@ class LocalRecovery {
     }).map((p) => ({ ...p, supplierName: localName(p) }));
 
     const byDateDesc = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0);
+    bills.sort(byDateDesc);
     purchases.sort(byDateDesc);
     payments.sort(byDateDesc);
 
     const localSupplierByName = new Map(localSuppliers.map((s) => [this.norm(s.name), s]));
-    return { purchases, payments, localSupplierByName };
+    return { bills, purchases, payments, localSupplierByName };
   }
 
   fingerprint(found) {
     return [
+      ...found.bills.map((b) => this.billKey(b)),
       ...found.purchases.map((p) => this.purchaseKey(p, p.supplierName)),
       ...found.payments.map((p) => this.paymentKey(p, p.supplierName))
     ].sort().join('\n');
@@ -121,7 +146,7 @@ class LocalRecovery {
       if (window.app && window.app._dbInitPromise) await window.app._dbInitPromise.catch(() => {});
       if (!window.db || !window.db.remote) return;
       const found = await this.scan();
-      if (!found.purchases.length && !found.payments.length) return;
+      if (!found.bills.length && !found.purchases.length && !found.payments.length) return;
       if (localStorage.getItem('local_recovery_dismissed') === this.fingerprint(found)) return;
       this.show(found);
     } catch (err) {
@@ -137,8 +162,8 @@ class LocalRecovery {
     }
     try {
       const found = await (window.app ? window.app.withLoading(() => this.scan(), 'Checking this device...', 'Comparing with the server') : this.scan());
-      if (!found.purchases.length && !found.payments.length) {
-        alert('All supplier purchases and payments on this device are already on the server.');
+      if (!found.bills.length && !found.purchases.length && !found.payments.length) {
+        alert('All bills, supplier purchases and supplier payments on this device are already on the server.');
         return;
       }
       this.show(found);
@@ -165,11 +190,11 @@ class LocalRecovery {
       <div class="modal-content local-recovery-content">
         <div class="modal-handle"></div>
         <h2 style="margin-bottom: 8px; text-align: center">Records Found Only on This Device</h2>
-        <p class="local-recovery-help">These supplier records are saved in this browser but are not on the server, so other devices cannot see them. This can happen if the app was opened while the server was asleep. Untick anything that was deleted on purpose, then upload the rest.</p>
+        <p class="local-recovery-help">These records are saved in this browser but are not on the server, so other devices cannot see them. This can happen if the app was opened while the server was asleep. Untick anything that was deleted on purpose, then upload the rest.</p>
         <div id="local-recovery-list" class="local-recovery-list"></div>
         <label class="local-recovery-stock">
           <input type="checkbox" id="local-recovery-add-stock" />
-          <span>Also add the purchased quantities to inventory stock. Leave this off if the stock was already corrected by hand.</span>
+          <span>Also update inventory stock: take away the quantities sold on these bills and add the purchased quantities. Leave this off if the stock was already corrected by hand.</span>
         </label>
         <button id="btn-local-recovery-upload" type="button" class="btn-primary" style="margin: 14px 0 0; width: 100%">Upload Selected to Server</button>
         <button id="btn-local-recovery-later" type="button" class="btn-primary" style="margin: 10px 0 0; background: none; color: var(--text-main); font-weight: 400; width: 100%">Not Now</button>
@@ -188,6 +213,16 @@ class LocalRecovery {
     const modal = this.ensureModal();
     const list = modal.querySelector('#local-recovery-list');
     const rows = [];
+    if (found.bills.length) {
+      rows.push(`<div class="local-recovery-group">Customer bills (${found.bills.length})</div>`);
+      found.bills.forEach((b, i) => {
+        rows.push(`<label class="local-recovery-row">
+          <input type="checkbox" data-kind="bill" data-index="${i}" checked />
+          <span class="lr-main"><strong>${this.esc(b.customerName || 'Walk-in Customer')}</strong><small>${this.esc(b.date)} · Bill #${this.esc(b.billNumber || '-')} · ${(b.items || []).length} item(s)${Number(b.balanceAmount) > 0 ? ` · due Rs. ${this.fmt(b.balanceAmount)}` : ''}</small></span>
+          <span class="lr-amount">Rs. ${this.fmt(b.total)}</span>
+        </label>`);
+      });
+    }
     if (found.purchases.length) {
       rows.push(`<div class="local-recovery-group">Purchase bills (${found.purchases.length})</div>`);
       found.purchases.forEach((p, i) => {
@@ -246,12 +281,51 @@ class LocalRecovery {
     }
     const addStock = modal.querySelector('#local-recovery-add-stock').checked;
     this.running = true;
-    const done = { purchases: 0, payments: 0 };
+    const done = { bills: 0, purchases: 0, payments: 0 };
+    const renumbered = [];
     const failed = [];
     const cache = new Map();
 
     const run = async () => {
-      // Purchases first (oldest first), so payments land on the right balance.
+      // Oldest first: bills, then purchases, then payments, so payments land on the right balance.
+      const bills = picked.filter((el) => el.dataset.kind === 'bill').map((el) => this.found.bills[Number(el.dataset.index)]).reverse();
+      for (const b of bills) {
+        try {
+          const { id: localId, logs, ...billData } = b;
+          const items = billData.items || [];
+          const stockDeltas = (addStock && window.billing && typeof window.billing.buildStockDelta === 'function')
+            ? window.billing.buildStockDelta([], items)
+            : [];
+          const collectionLog = (logs || []).map(({ id, billId, billNumber, ...log }) => log);
+          const saved = await window.db.saveBillWithStockAndCollectionLog({
+            bill: { ...billData, recoveredFromDevice: true, originalBillNumber: billData.billNumber },
+            stockDeltas,
+            collectionLog,
+            keepTimestamp: true,
+            auditLog: {
+              action: 'bill_recovered_from_device',
+              entity: 'bill',
+              details: { customerName: billData.customerName, total: billData.total, originalBillNumber: billData.billNumber }
+            }
+          });
+          if (!saved) throw new Error('Save failed');
+          if (String(saved.billNumber) !== String(billData.billNumber)) {
+            renumbered.push(`#${billData.billNumber} (${billData.customerName || 'Walk-in'}, ${billData.date}) is now #${saved.billNumber}`);
+          }
+          const name = String(billData.customerName || '').trim();
+          if (name && name.toLowerCase() !== 'walk-in customer') {
+            const advanceUsed = (billData.payments || []).reduce((sum, p) => (
+              String(p.method || '').toLowerCase() === 'advance' ? sum + (Number(p.amount) || 0) : sum
+            ), 0);
+            const creditAdjustment = this.money((Number(billData.advanceCredited) || 0) - advanceUsed);
+            await window.db.upsertCustomerByName(name, billData.customerPhone || '', billData.customerAddress || '', undefined, creditAdjustment);
+          }
+          done.bills += 1;
+        } catch (err) {
+          failed.push(`Bill #${b.billNumber || '-'} ${b.customerName || ''} (${b.date}): ${err.message || err}`);
+        }
+      }
+
       const purchases = picked.filter((el) => el.dataset.kind === 'purchase').map((el) => this.found.purchases[Number(el.dataset.index)]).reverse();
       const payments = picked.filter((el) => el.dataset.kind === 'payment').map((el) => this.found.payments[Number(el.dataset.index)]).reverse();
 
@@ -302,10 +376,12 @@ class LocalRecovery {
 
       if (done.purchases || done.payments) {
         await window.db.recalculateSupplierBalances().catch(() => {});
+      }
+      if (done.bills || done.purchases || done.payments) {
         await window.db.addAuditLog({
           action: 'device_records_recovered',
           entity: 'supplier',
-          details: { purchases: done.purchases, payments: done.payments, addStock, failed: failed.length }
+          details: { bills: done.bills, purchases: done.purchases, payments: done.payments, addStock, failed: failed.length }
         }).catch(() => {});
       }
     };
@@ -319,10 +395,16 @@ class LocalRecovery {
 
     this.close();
     localStorage.removeItem('local_recovery_dismissed');
-    if (window.suppliersPage && typeof window.suppliersPage.render === 'function') {
-      try { await window.suppliersPage.render(); } catch (err) { console.warn(err); }
+    for (const view of [window.suppliersPage, window.historyView, window.customersPage, window.collectionPage, window.inventory, window.homePage]) {
+      if (view && typeof view.render === 'function') {
+        try { await view.render(); } catch (err) { console.warn(err); }
+      }
     }
-    let message = `Uploaded ${done.purchases} purchase bill(s) and ${done.payments} payment(s) to the server.`;
+    if (window.billing && typeof window.billing.loadOutstandingDirectory === 'function') {
+      try { await window.billing.loadCustomerDirectory(); await window.billing.loadOutstandingDirectory(); } catch (err) { console.warn(err); }
+    }
+    let message = `Uploaded ${done.bills} customer bill(s), ${done.purchases} purchase bill(s) and ${done.payments} supplier payment(s) to the server.`;
+    if (renumbered.length) message += `\n\nThese bill numbers were already used on the server, so the bills got new numbers:\n${renumbered.join('\n')}`;
     if (failed.length) message += `\n\nThese could not be uploaded:\n${failed.join('\n')}`;
     alert(message);
   }
