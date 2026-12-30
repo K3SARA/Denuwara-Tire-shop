@@ -1,4 +1,5 @@
-// Finds customer bills, supplier purchases and supplier payments that were saved only in this browser's
+// Finds customer bills, payments collected on existing bills, supplier purchases
+// and supplier payments that were saved only in this browser's
 // own storage (for example while the server was asleep and the app fell back
 // to device storage) and lets the user upload them to the server.
 class LocalRecovery {
@@ -23,6 +24,10 @@ class LocalRecovery {
     return `bill|${this.norm(b.customerName)}|${b.billNumber || ''}|${b.date || ''}|${this.money(b.total)}`;
   }
 
+  billPaymentKey(row) {
+    return row.id ? `id|${row.id}` : `${this.norm(row.method || 'cash')}|${this.money(row.amount)}|${row.timestamp || ''}`;
+  }
+
   paymentKey(p, supplierName) {
     return `pay|${this.norm(supplierName)}|${p.date || ''}|${this.money(p.amount)}|${this.norm(p.method || 'cash')}`;
   }
@@ -36,7 +41,7 @@ class LocalRecovery {
   }
 
   async scan() {
-    const empty = { bills: [], purchases: [], payments: [] };
+    const empty = { bills: [], collections: [], purchases: [], payments: [] };
     if (!window.db || !window.db.remote) return empty;
     const local = await this.openLocal();
     if (!local) return empty;
@@ -77,6 +82,44 @@ class LocalRecovery {
     const bills = localBills
       .filter((b) => !(b.timestamp && billStamps.has(Number(b.timestamp))) && !billKeys.has(this.billKey(b)))
       .map((b) => ({ ...b, logs: localLogs.filter((l) => l.billId !== undefined && Number(l.billId) === Number(b.id)) }));
+
+    // Payments collected on this device against bills that are on the server:
+    // a payment row on the device's copy of the bill that the server's copy
+    // does not have. Only rows written by a collection (they have a matching
+    // collection log) count, so changes made by editing a bill are left alone.
+    const serverByStamp = new Map();
+    const serverByKey = new Map();
+    (serverBills || []).forEach((b) => {
+      if (b.timestamp) serverByStamp.set(Number(b.timestamp), b);
+      serverByKey.set(this.billKey(b), b);
+    });
+    const collectionLogByPaymentId = new Map();
+    localLogs.forEach((l) => {
+      if (l.paymentId && l.action === 'collection') collectionLogByPaymentId.set(String(l.paymentId), l);
+    });
+    const collections = [];
+    localBills.forEach((lb) => {
+      const sb = (lb.timestamp && serverByStamp.get(Number(lb.timestamp))) || serverByKey.get(this.billKey(lb));
+      if (!sb || (sb.billStatus || 'active') !== 'active') return;
+      const onServer = new Set((Array.isArray(sb.payments) ? sb.payments : []).map((r) => this.billPaymentKey(r)));
+      (Array.isArray(lb.payments) ? lb.payments : []).forEach((row) => {
+        if (!row || !row.id || onServer.has(this.billPaymentKey(row))) return;
+        const log = collectionLogByPaymentId.get(String(row.id));
+        if (!log || !(this.money(row.amount) > 0)) return;
+        const serverDue = this.money(typeof sb.balanceAmount === 'number' ? sb.balanceAmount : (Number(sb.total) || 0) - (Number(sb.receivedAmount) || 0));
+        collections.push({
+          row,
+          serverBillId: sb.id,
+          serverBillNumber: sb.billNumber || sb.id,
+          customerName: sb.customerName || lb.customerName || 'Walk-in Customer',
+          date: row.date || log.date || (row.timestamp ? new Date(Number(row.timestamp)).toISOString().slice(0, 10) : ''),
+          timestamp: Number(row.timestamp || log.timestamp) || 0,
+          amount: this.money(row.amount),
+          method: this.norm(row.method || 'cash') || 'cash',
+          serverDue: Math.max(0, serverDue)
+        });
+      });
+    });
 
     const localNameById = new Map(localSuppliers.map((s) => [Number(s.id), s.name]));
     const serverNameById = new Map((serverSuppliers || []).map((s) => [Number(s.id), s.name]));
@@ -125,16 +168,18 @@ class LocalRecovery {
 
     const byDateDesc = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0);
     bills.sort(byDateDesc);
+    collections.sort(byDateDesc);
     purchases.sort(byDateDesc);
     payments.sort(byDateDesc);
 
     const localSupplierByName = new Map(localSuppliers.map((s) => [this.norm(s.name), s]));
-    return { bills, purchases, payments, localSupplierByName };
+    return { bills, collections, purchases, payments, localSupplierByName };
   }
 
   fingerprint(found) {
     return [
       ...found.bills.map((b) => this.billKey(b)),
+      ...found.collections.map((c) => `col|${c.serverBillId}|${this.billPaymentKey(c.row)}`),
       ...found.purchases.map((p) => this.purchaseKey(p, p.supplierName)),
       ...found.payments.map((p) => this.paymentKey(p, p.supplierName))
     ].sort().join('\n');
@@ -146,7 +191,7 @@ class LocalRecovery {
       if (window.app && window.app._dbInitPromise) await window.app._dbInitPromise.catch(() => {});
       if (!window.db || !window.db.remote) return;
       const found = await this.scan();
-      if (!found.bills.length && !found.purchases.length && !found.payments.length) return;
+      if (!found.bills.length && !found.collections.length && !found.purchases.length && !found.payments.length) return;
       if (localStorage.getItem('local_recovery_dismissed') === this.fingerprint(found)) return;
       this.show(found);
     } catch (err) {
@@ -162,8 +207,8 @@ class LocalRecovery {
     }
     try {
       const found = await (window.app ? window.app.withLoading(() => this.scan(), 'Checking this device...', 'Comparing with the server') : this.scan());
-      if (!found.bills.length && !found.purchases.length && !found.payments.length) {
-        alert('All bills, supplier purchases and supplier payments on this device are already on the server.');
+      if (!found.bills.length && !found.collections.length && !found.purchases.length && !found.payments.length) {
+        alert('All bills, bill payments, supplier purchases and supplier payments on this device are already on the server.');
         return;
       }
       this.show(found);
@@ -220,6 +265,22 @@ class LocalRecovery {
           <input type="checkbox" data-kind="bill" data-index="${i}" checked />
           <span class="lr-main"><strong>${this.esc(b.customerName || 'Walk-in Customer')}</strong><small>${this.esc(b.date)} · Bill #${this.esc(b.billNumber || '-')} · ${(b.items || []).length} item(s)${Number(b.balanceAmount) > 0 ? ` · due Rs. ${this.fmt(b.balanceAmount)}` : ''}</small></span>
           <span class="lr-amount">Rs. ${this.fmt(b.total)}</span>
+        </label>`);
+      });
+    }
+    if (found.collections.length) {
+      rows.push(`<div class="local-recovery-group">Payments collected on existing bills (${found.collections.length})</div>`);
+      found.collections.forEach((c, i) => {
+        // A bill already fully paid on the server may have had this payment
+        // entered again there, so it starts unticked.
+        const paidOnServer = !(c.serverDue > 0);
+        const note = paidOnServer
+          ? ' · <span class="lr-warn">bill already fully paid on server</span>'
+          : ` · due on server Rs. ${this.fmt(c.serverDue)}`;
+        rows.push(`<label class="local-recovery-row">
+          <input type="checkbox" data-kind="collection" data-index="${i}" ${paidOnServer ? '' : 'checked'} />
+          <span class="lr-main"><strong>${this.esc(c.customerName)}</strong><small>${this.esc(c.date)} · ${this.esc(c.method)} · Bill #${this.esc(c.serverBillNumber)}${note}</small></span>
+          <span class="lr-amount">Rs. ${this.fmt(c.amount)}</span>
         </label>`);
       });
     }
@@ -281,7 +342,7 @@ class LocalRecovery {
     }
     const addStock = modal.querySelector('#local-recovery-add-stock').checked;
     this.running = true;
-    const done = { bills: 0, purchases: 0, payments: 0 };
+    const done = { bills: 0, collections: 0, purchases: 0, payments: 0 };
     const renumbered = [];
     const failed = [];
     const cache = new Map();
@@ -323,6 +384,35 @@ class LocalRecovery {
           done.bills += 1;
         } catch (err) {
           failed.push(`Bill #${b.billNumber || '-'} ${b.customerName || ''} (${b.date}): ${err.message || err}`);
+        }
+      }
+
+      const collections = picked.filter((el) => el.dataset.kind === 'collection').map((el) => this.found.collections[Number(el.dataset.index)]).reverse();
+      for (const c of collections) {
+        try {
+          const row = { ...c.row, date: c.row.date || c.date };
+          const chequeDetails = c.method === 'cheque'
+            ? { chequeNumber: row.chequeNumber || '', chequeDate: row.chequeDate || '', chequeBank: row.chequeBank || '', chequeImage: row.chequeImage || '' }
+            : {};
+          const bankDetails = c.method === 'bank'
+            ? { bankDate: row.bankDate || '', bankName: row.bankName || row.bank || '', receiptImage: row.receiptImage || '' }
+            : {};
+          await window.db.collectBillPaymentAtomic({
+            billId: c.serverBillId,
+            amount: c.amount,
+            method: c.method,
+            chequeDetails,
+            bankDetails,
+            payment: row,
+            auditLog: {
+              action: 'bill_payment_recovered_from_device',
+              entity: 'bill',
+              details: { customerName: c.customerName, amount: c.amount, method: c.method, date: row.date }
+            }
+          });
+          done.collections += 1;
+        } catch (err) {
+          failed.push(`Payment Rs. ${this.fmt(c.amount)} on Bill #${c.serverBillNumber} (${c.date}): ${err.message || err}`);
         }
       }
 
@@ -377,11 +467,11 @@ class LocalRecovery {
       if (done.purchases || done.payments) {
         await window.db.recalculateSupplierBalances().catch(() => {});
       }
-      if (done.bills || done.purchases || done.payments) {
+      if (done.bills || done.collections || done.purchases || done.payments) {
         await window.db.addAuditLog({
           action: 'device_records_recovered',
           entity: 'supplier',
-          details: { bills: done.bills, purchases: done.purchases, payments: done.payments, addStock, failed: failed.length }
+          details: { bills: done.bills, collections: done.collections, purchases: done.purchases, payments: done.payments, addStock, failed: failed.length }
         }).catch(() => {});
       }
     };
@@ -403,7 +493,7 @@ class LocalRecovery {
     if (window.billing && typeof window.billing.loadOutstandingDirectory === 'function') {
       try { await window.billing.loadCustomerDirectory(); await window.billing.loadOutstandingDirectory(); } catch (err) { console.warn(err); }
     }
-    let message = `Uploaded ${done.bills} customer bill(s), ${done.purchases} purchase bill(s) and ${done.payments} supplier payment(s) to the server.`;
+    let message = `Uploaded ${done.bills} customer bill(s), ${done.collections} payment(s) on existing bills, ${done.purchases} purchase bill(s) and ${done.payments} supplier payment(s) to the server.`;
     if (renumbered.length) message += `\n\nThese bill numbers were already used on the server, so the bills got new numbers:\n${renumbered.join('\n')}`;
     if (failed.length) message += `\n\nThese could not be uploaded:\n${failed.join('\n')}`;
     alert(message);
